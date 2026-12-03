@@ -56,7 +56,16 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
               KGSL_CONTEXT_PREAMBLE,
    };
 
+   const unsigned original_flags = req.flags;
+   req.flags |= KGSL_CONTEXT_FAULT_INFO;
    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   if (ret) {
+      req = {};
+      req.flags = original_flags;
+      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+      if (!ret)
+         mesa_loge("KGSL context=%u fault collection unavailable", req.drawctxt_id);
+   }
    if (ret)
       return ret;
 
@@ -1780,6 +1789,48 @@ kgsl_device_get_suspend_count(struct tu_device *dev, uint64_t *suspend_count)
    return 0;
 }
 
+static void
+kgsl_log_fault_report(int fd, uint32_t context)
+{
+   kgsl_fault_report report = {};
+   report.context_id = context;
+   kgsl_fault types[KGSL_FAULT_TYPE_MAX] = {};
+   kgsl_pagefault_report pages[16] = {};
+   if (safe_ioctl(fd, IOCTL_KGSL_GET_FAULT_REPORT, &report)) {
+      mesa_loge("KGSL context=%u fault report query errno=%d", context, errno);
+      return;
+   }
+   mesa_loge("KGSL context=%u recorded fault types=%u", context, report.faultnents);
+   if (!report.faultnents || report.faultnents > ARRAY_SIZE(types))
+      return;
+
+   report.faultlist = (uintptr_t)types;
+   report.faultsize = sizeof(types[0]);
+   if (safe_ioctl(fd, IOCTL_KGSL_GET_FAULT_REPORT, &report)) {
+      mesa_loge("KGSL context=%u fault descriptor query errno=%d", context, errno);
+      return;
+   }
+   for (unsigned i = 0; i < MIN2(report.faultnents, ARRAY_SIZE(types)); i++) {
+      mesa_loge("KGSL context=%u fault type=%u records=%u", context, types[i].type, types[i].count);
+      if (types[i].type != KGSL_FAULT_TYPE_PAGEFAULT || !types[i].count)
+         continue;
+      kgsl_fault page_type = types[i];
+      page_type.count = MIN2(page_type.count, ARRAY_SIZE(pages));
+      page_type.fault = (uintptr_t)pages;
+      page_type.size = sizeof(pages[0]);
+      report.faultlist = (uintptr_t)&page_type;
+      report.faultnents = 1;
+      if (safe_ioctl(fd, IOCTL_KGSL_GET_FAULT_REPORT, &report)) {
+         mesa_loge("KGSL context=%u page fault query errno=%d", context, errno);
+         return;
+      }
+      for (unsigned p = 0; p < MIN2(page_type.count, ARRAY_SIZE(pages)); p++)
+         mesa_loge("KGSL context=%u GPU page fault flags=%#x address=%#llx",
+                   context, pages[p].fault_type, (unsigned long long)pages[p].fault_addr);
+      return;
+   }
+}
+
 static VkResult
 kgsl_device_check_status(struct tu_device *device)
 {
@@ -1808,6 +1859,7 @@ kgsl_device_check_status(struct tu_device *device)
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
             kgsl_log_progress(device->fd, device->queues[i][q].msm_queue_id,
                               "RESET_STAT", 0, value);
+            kgsl_log_fault_report(device->fd, device->queues[i][q].msm_queue_id);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
