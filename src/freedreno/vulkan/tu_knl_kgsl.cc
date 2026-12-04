@@ -1420,6 +1420,28 @@ kgsl_bind_finalize(struct tu_kgsl_queue_submit *submit)
    }
 }
 
+static void
+kgsl_log_queue_progress(struct tu_queue *queue, const char *operation,
+                        unsigned detail, unsigned count)
+{
+   const int saved_errno = errno;
+   long long progress[3];
+   const unsigned types[] = { KGSL_TIMESTAMP_CONSUMED, KGSL_TIMESTAMP_RETIRED,
+                              KGSL_TIMESTAMP_QUEUED };
+   for (unsigned i = 0; i < ARRAY_SIZE(types); i++) {
+      struct kgsl_cmdstream_readtimestamp_ctxtid req = {
+         .context_id = queue->msm_queue_id, .type = types[i],
+      };
+      int ret = safe_ioctl(queue->device->physical_device->local_fd,
+                           IOCTL_KGSL_CMDSTREAM_READTIMESTAMP_CTXTID, &req);
+      progress[i] = ret ? -(long long)errno : (long long)req.timestamp;
+   }
+   mesa_loge("KGSL progress: op=%s detail=%u ctx=%u count=%u consumed=%lld retired=%lld queued=%lld",
+             operation, detail, queue->msm_queue_id, count,
+             progress[0], progress[1], progress[2]);
+   errno = saved_errno;
+}
+
 static VkResult
 kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                   struct vk_sync_wait *waits, uint32_t wait_count,
@@ -1603,6 +1625,8 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
 
+      if (ret)
+         kgsl_log_queue_progress(queue, "submit", errno, req.numcmds);
       timestamp = req.timestamp;
    } else {
       /* kgsl doesn't support multiple bind commands at once */
@@ -1635,6 +1659,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            kgsl_log_queue_progress(queue, "bind", errno, req.numcmds);
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1774,6 +1799,7 @@ kgsl_device_check_status(struct tu_device *device)
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            kgsl_log_queue_progress(&device->queues[i][q], "reset", value, 0);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
