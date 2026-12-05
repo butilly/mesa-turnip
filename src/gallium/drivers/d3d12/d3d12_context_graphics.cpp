@@ -35,15 +35,19 @@
 #include "d3d12_screen.h"
 #include "d3d12_surface.h"
 #include "indices/u_primconvert.h"
+#include "util/hash_table.h"
+#include "util/ralloc.h"
 #include "util/u_atomic.h"
 #include "util/u_blitter.h"
 #include "util/u_dual_blend.h"
+#include "util/u_draw.h"
 #include "util/u_framebuffer.h"
 #include "util/u_helpers.h"
 #include "util/u_inlines.h"
 #include "util/u_memory.h"
 #include "util/u_upload_mgr.h"
 #include "util/u_sample_positions.h"
+#include "util/u_surface.h"
 #include "util/u_dl.h"
 #include "nir_to_dxil.h"
 
@@ -949,24 +953,128 @@ d3d12_create_sampler_view(struct pipe_context *pctx,
    return &sampler_view->base;
 }
 
-static void
-d3d12_increment_sampler_view_bind_count(struct pipe_context *ctx,
-   mesa_shader_stage shader_type,
-   struct pipe_sampler_view *view) {
-      struct d3d12_resource *res = d3d12_resource(view->texture);
-      if (res)
-         res->bind_counts[shader_type][D3D12_RESOURCE_BINDING_TYPE_SRV]++;
+static_assert(ARRAY_SIZE(d3d12_resource::local_bind_counts) ==
+              ARRAY_SIZE(d3d12_screen::context_id_list),
+              "local_bind_counts array size must match d3d12_screen::context_id_list");
+static_assert(PIPE_MAX_SHADER_SAMPLER_VIEWS <= UINT8_MAX &&
+              PIPE_MAX_CONSTANT_BUFFERS <= UINT8_MAX &&
+              PIPE_MAX_SHADER_BUFFERS <= UINT8_MAX &&
+              PIPE_MAX_SHADER_IMAGES <= UINT8_MAX,
+              "Per-context bind counts must fit in uint8_t");
+static_assert(MESA_SHADER_STAGES * (PIPE_MAX_SHADER_SAMPLER_VIEWS +
+                                    PIPE_MAX_CONSTANT_BUFFERS +
+                                    PIPE_MAX_SHADER_BUFFERS +
+                                    PIPE_MAX_SHADER_IMAGES) <= UINT16_MAX,
+              "Total per-context bind count must fit in uint16_t");
+
+struct d3d12_bind_counts_entry {
+   struct d3d12_resource_bind_counts counts;
+   uint16_t total;
+};
+
+static struct d3d12_resource_bind_counts *
+d3d12_get_bind_counts(struct d3d12_context *ctx,
+                      struct d3d12_resource *res)
+{
+   if (ctx->id != D3D12_CONTEXT_NO_ID)
+      return &res->local_bind_counts[ctx->id];
+
+   if (!ctx->bind_counts_table)
+      return NULL;
+
+   struct hash_entry *he = _mesa_hash_table_search(ctx->bind_counts_table, res);
+   return he ? &((struct d3d12_bind_counts_entry *)he->data)->counts : NULL;
 }
 
 static void
-d3d12_decrement_sampler_view_bind_count(struct pipe_context *ctx,
-                              mesa_shader_stage shader_type,
-                              struct pipe_sampler_view *view) {
-   struct d3d12_resource *res = d3d12_resource(view->texture);
-   if (res) {
-      assert(res->bind_counts[shader_type][D3D12_RESOURCE_BINDING_TYPE_SRV] > 0);
-      res->bind_counts[shader_type][D3D12_RESOURCE_BINDING_TYPE_SRV]--;
+d3d12_increment_bind_count(struct d3d12_context *ctx,
+                           mesa_shader_stage shader,
+                           struct d3d12_resource *res,
+                           enum d3d12_resource_binding_type type)
+{
+   if (!res)
+      return;
+
+   if (ctx->id != D3D12_CONTEXT_NO_ID) {
+      assert(res->local_bind_counts[ctx->id].counts[shader][type] < UINT8_MAX);
+      res->local_bind_counts[ctx->id].counts[shader][type]++;
+      return;
    }
+
+   if (!ctx->bind_counts_table) {
+      ctx->bind_counts_table = _mesa_pointer_hash_table_create(NULL);
+      if (!ctx->bind_counts_table)
+         return;
+   }
+
+   struct hash_entry *he = _mesa_hash_table_search(ctx->bind_counts_table, res);
+   struct d3d12_bind_counts_entry *entry;
+   if (he) {
+      entry = (struct d3d12_bind_counts_entry *)he->data;
+   } else {
+      entry = rzalloc(ctx->bind_counts_table, struct d3d12_bind_counts_entry);
+      if (!entry)
+         return;
+      if (!_mesa_hash_table_insert(ctx->bind_counts_table, res, entry)) {
+         ralloc_free(entry);
+         return;
+      }
+   }
+
+   assert(entry->counts.counts[shader][type] < UINT8_MAX);
+   assert(entry->total < UINT16_MAX);
+   entry->counts.counts[shader][type]++;
+   entry->total++;
+}
+
+static void
+d3d12_decrement_bind_count(struct d3d12_context *ctx,
+                           mesa_shader_stage shader,
+                           struct d3d12_resource *res,
+                           enum d3d12_resource_binding_type type)
+{
+   if (!res)
+      return;
+
+   if (ctx->id != D3D12_CONTEXT_NO_ID) {
+      assert(res->local_bind_counts[ctx->id].counts[shader][type] > 0);
+      res->local_bind_counts[ctx->id].counts[shader][type]--;
+      return;
+   }
+
+   assert(ctx->bind_counts_table);
+   if (!ctx->bind_counts_table)
+      return;
+
+   struct hash_entry *he = _mesa_hash_table_search(ctx->bind_counts_table, res);
+   assert(he);
+   if (!he)
+      return;
+
+   struct d3d12_bind_counts_entry *entry = (struct d3d12_bind_counts_entry *)he->data;
+   assert(entry->counts.counts[shader][type] > 0);
+   if (!entry->counts.counts[shader][type])
+      return;
+   assert(entry->total > 0);
+   entry->counts.counts[shader][type]--;
+   if (--entry->total == 0) {
+      _mesa_hash_table_remove(ctx->bind_counts_table, he);
+      ralloc_free(entry);
+   }
+}
+
+static void
+d3d12_update_bind_count(struct d3d12_context *ctx,
+                        mesa_shader_stage shader,
+                        struct d3d12_resource *old_res,
+                        struct d3d12_resource *new_res,
+                        enum d3d12_resource_binding_type type)
+{
+   if (old_res == new_res)
+      return;
+
+   d3d12_decrement_bind_count(ctx, shader, old_res, type);
+   d3d12_increment_bind_count(ctx, shader, new_res, type);
 }
 
 static void
@@ -983,14 +1091,13 @@ d3d12_set_sampler_views(struct pipe_context *pctx,
 
    for (unsigned i = 0; i < num_views; ++i) {
       struct pipe_sampler_view *&old_view = ctx->sampler_views[shader_type][start_slot + i];
-      if (old_view)
-         d3d12_decrement_sampler_view_bind_count(pctx, shader_type, old_view);
-
       struct pipe_sampler_view *new_view = views[i];
-      if (new_view)
-         d3d12_increment_sampler_view_bind_count(pctx, shader_type, new_view);
+      d3d12_update_bind_count(ctx, shader_type,
+                              old_view ? d3d12_resource(old_view->texture) : NULL,
+                              new_view ? d3d12_resource(new_view->texture) : NULL,
+                              D3D12_RESOURCE_BINDING_TYPE_SRV);
 
-      pipe_sampler_view_reference(&old_view, views[i]);
+      pipe_sampler_view_reference(&old_view, new_view);
 
       if (views[i]) {
          dxil_wrap_sampler_state &wss = ctx->tex_wrap_states[shader_type][start_slot + i];
@@ -1024,7 +1131,8 @@ d3d12_set_sampler_views(struct pipe_context *pctx,
    for (unsigned i = 0; i < unbind_num_trailing_slots; i++) {
       struct pipe_sampler_view *&old_view = ctx->sampler_views[shader_type][start_slot + num_views + i];
       if (old_view)
-         d3d12_decrement_sampler_view_bind_count(pctx, shader_type, old_view);
+         d3d12_decrement_bind_count(ctx, shader_type, d3d12_resource(old_view->texture),
+                                    D3D12_RESOURCE_BINDING_TYPE_SRV);
       pipe_sampler_view_reference(&old_view, NULL);
    }
    ctx->num_sampler_views[shader_type] = start_slot + num_views;
@@ -1313,56 +1421,38 @@ d3d12_set_scissor_states(struct pipe_context *pctx,
 }
 
 static void
-d3d12_decrement_constant_buffer_bind_count(struct d3d12_context *ctx,
-                                           mesa_shader_stage shader,
-                                           struct d3d12_resource *res) {
-   assert(res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_CBV] > 0);
-   res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_CBV]--;
-}
-
-static void
-d3d12_increment_constant_buffer_bind_count(struct d3d12_context *ctx,
-                                           mesa_shader_stage shader,
-                                           struct d3d12_resource *res) {
-   res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_CBV]++;
-}
-
-static void
 d3d12_set_constant_buffer(struct pipe_context *pctx,
                           mesa_shader_stage shader, uint index,
                           const struct pipe_constant_buffer *buf)
 {
    struct d3d12_context *ctx = d3d12_context(pctx);
    struct d3d12_resource *old_buf = d3d12_resource(ctx->cbufs[shader][index].buffer);
-   if (old_buf)
-      d3d12_decrement_constant_buffer_bind_count(ctx, shader, old_buf);
+   struct pipe_resource *buffer = NULL;
 
    if (buf) {
       unsigned offset = buf->buffer_offset;
       if (buf->user_buffer) {
-         u_upload_data_ref(pctx->const_uploader, 0, buf->buffer_size,
+         struct pipe_resource *releasebuf = NULL;
+         u_upload_data(pctx->const_uploader, 0, buf->buffer_size,
                        D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT,
-                       buf->user_buffer, &offset, &ctx->cbufs[shader][index].buffer);
-         d3d12_increment_constant_buffer_bind_count(ctx, shader,
-            d3d12_resource(ctx->cbufs[shader][index].buffer));
+                       buf->user_buffer, &offset, &buffer, &releasebuf);
+         pipe_resource_release(pctx, releasebuf);
       } else {
-         struct pipe_resource *buffer = buf->buffer;
-         if (buffer)
-            d3d12_increment_constant_buffer_bind_count(ctx, shader, d3d12_resource(buffer));
-
-         pipe_resource_reference(&ctx->cbufs[shader][index].buffer, buffer);
+         buffer = buf->buffer;
       }
 
       ctx->cbufs[shader][index].buffer_offset = offset;
       ctx->cbufs[shader][index].buffer_size = buf->buffer_size;
       ctx->cbufs[shader][index].user_buffer = NULL;
-
    } else {
-      pipe_resource_reference(&ctx->cbufs[shader][index].buffer, NULL);
       ctx->cbufs[shader][index].buffer_offset = 0;
       ctx->cbufs[shader][index].buffer_size = 0;
       ctx->cbufs[shader][index].user_buffer = NULL;
    }
+
+   d3d12_update_bind_count(ctx, shader, old_buf, d3d12_resource(buffer),
+                           D3D12_RESOURCE_BINDING_TYPE_CBV);
+   pipe_resource_reference(&ctx->cbufs[shader][index].buffer, buffer);
    ctx->shader_dirty[shader] |= D3D12_SHADER_DIRTY_CONSTBUF;
 }
 
@@ -1580,21 +1670,6 @@ d3d12_set_stream_output_targets(struct pipe_context *pctx,
 }
 
 static void
-d3d12_decrement_ssbo_bind_count(struct d3d12_context *ctx,
-                               mesa_shader_stage shader,
-                               struct d3d12_resource *res) {
-   assert(res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_SSBO] > 0);
-   res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_SSBO]--;
-}
-
-static void
-d3d12_increment_ssbo_bind_count(struct d3d12_context *ctx,
-                               mesa_shader_stage shader,
-                               struct d3d12_resource *res) {
-   res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_SSBO]++;
-}
-
-static void
 d3d12_set_shader_buffers(struct pipe_context *pctx,
                          mesa_shader_stage shader,
                          unsigned start_slot, unsigned count,
@@ -1604,20 +1679,20 @@ d3d12_set_shader_buffers(struct pipe_context *pctx,
    struct d3d12_context *ctx = d3d12_context(pctx);
    for (unsigned i = 0; i < count; ++i) {
       struct pipe_shader_buffer *slot = &ctx->ssbo_views[shader][i + start_slot];
-      if (slot->buffer) {
-         d3d12_decrement_ssbo_bind_count(ctx, shader, d3d12_resource(slot->buffer));
-         pipe_resource_reference(&slot->buffer, NULL);
-      }
+      struct pipe_resource *new_buf = buffers ? buffers[i].buffer : NULL;
+      d3d12_update_bind_count(ctx, shader, d3d12_resource(slot->buffer),
+                              d3d12_resource(new_buf), D3D12_RESOURCE_BINDING_TYPE_SSBO);
 
-      if (buffers && buffers[i].buffer) {
-         pipe_resource_reference(&slot->buffer, buffers[i].buffer);
+      if (new_buf) {
+         pipe_resource_reference(&slot->buffer, new_buf);
          slot->buffer_offset = buffers[i].buffer_offset;
          slot->buffer_size = buffers[i].buffer_size;
-         util_range_add(buffers[i].buffer, &d3d12_resource(buffers[i].buffer)->valid_buffer_range,
+         util_range_add(new_buf, &d3d12_resource(new_buf)->valid_buffer_range,
                         buffers[i].buffer_offset, buffers[i].buffer_size);
-         d3d12_increment_ssbo_bind_count(ctx, shader, d3d12_resource(buffers[i].buffer));
-      } else
+      } else {
+         pipe_resource_reference(&slot->buffer, NULL);
          memset(slot, 0, sizeof(*slot));
+      }
    }
 
    if (buffers) {
@@ -1632,21 +1707,6 @@ d3d12_set_shader_buffers(struct pipe_context *pctx,
       }
    }
    ctx->shader_dirty[shader] |= D3D12_SHADER_DIRTY_SSBO;
-}
-
-static void
-d3d12_decrement_image_bind_count(struct d3d12_context *ctx,
-                               mesa_shader_stage shader,
-                               struct d3d12_resource *res) {
-   assert(res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_IMAGE] > 0);
-   res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_IMAGE]--;
-}
-
-static void
-d3d12_increment_image_bind_count(struct d3d12_context *ctx,
-                               mesa_shader_stage shader,
-                               struct d3d12_resource *res) {
-   res->bind_counts[shader][D3D12_RESOURCE_BINDING_TYPE_IMAGE]++;
 }
 
 static bool
@@ -1700,32 +1760,32 @@ d3d12_set_shader_images(struct pipe_context *pctx,
    struct d3d12_context *ctx = d3d12_context(pctx);
    for (unsigned i = 0; i < count + unbind_num_trailing_slots; ++i) {
       struct pipe_image_view *slot = &ctx->image_views[shader][i + start_slot];
-      if (slot->resource) {
-         d3d12_decrement_image_bind_count(ctx, shader, d3d12_resource(slot->resource));
-         pipe_resource_reference(&slot->resource, NULL);
-      }
+      struct pipe_resource *new_res = (i < count && images) ? images[i].resource : NULL;
+      d3d12_update_bind_count(ctx, shader, d3d12_resource(slot->resource),
+                              d3d12_resource(new_res), D3D12_RESOURCE_BINDING_TYPE_IMAGE);
 
       ctx->image_view_emulation_formats[shader][i] = PIPE_FORMAT_NONE;
-      if (i < count && images && images[i].resource) {
-         pipe_resource_reference(&slot->resource, images[i].resource);
+      if (new_res) {
+         pipe_resource_reference(&slot->resource, new_res);
          *slot = images[i];
-         d3d12_increment_image_bind_count(ctx, shader, d3d12_resource(images[i].resource));
 
-         if (images[i].resource->target != PIPE_BUFFER &&
+         if (new_res->target != PIPE_BUFFER &&
              !d3d12_screen(pctx->screen)->opts12.RelaxedFormatCastingSupported &&
-             !is_valid_uav_cast(images[i].resource->format, images[i].format) &&
+             !is_valid_uav_cast(new_res->format, images[i].format) &&
              d3d12_get_typeless_format(images[i].format) !=
-             d3d12_get_typeless_format(images[i].resource->format)) {
+             d3d12_get_typeless_format(new_res->format)) {
             /* Can't use D3D casting, have to use shader lowering instead */
             ctx->image_view_emulation_formats[shader][i] =
-               get_shader_image_emulation_format(images[i].resource->format);
+               get_shader_image_emulation_format(new_res->format);
          }
-         if (images[i].resource->target == PIPE_BUFFER) {
-            util_range_add(images[i].resource, &d3d12_resource(images[i].resource)->valid_buffer_range,
+         if (new_res->target == PIPE_BUFFER) {
+            util_range_add(new_res, &d3d12_resource(new_res)->valid_buffer_range,
                            images[i].u.buf.offset, images[i].u.buf.size);
          }
-      } else
+      } else {
+         pipe_resource_reference(&slot->resource, NULL);
          memset(slot, 0, sizeof(*slot));
+      }
    }
 
    if (images) {
@@ -2042,6 +2102,143 @@ d3d12_clear_depth_stencil(struct pipe_context *pctx,
    d3d12_surface_destroy(NULL, &surf->base);
 }
 
+static enum pipe_format
+d3d12_get_clear_uint_format(struct d3d12_screen *screen,
+                            const struct pipe_resource *pres,
+                            DXGI_FORMAT res_dxgi_format)
+{
+   if (util_format_is_compressed(pres->format) ||
+       util_format_is_yuv(pres->format) ||
+       util_format_get_blockwidth(pres->format) != 1 ||
+       util_format_get_blockheight(pres->format) != 1)
+      return PIPE_FORMAT_NONE;
+
+   unsigned bits = util_format_get_blocksizebits(pres->format);
+
+   if (screen->opts12.RelaxedFormatCastingSupported &&
+       !(pres->bind & PIPE_BIND_SHARED)) {
+      switch (bits) {
+      case 8:   return PIPE_FORMAT_R8_UINT;
+      case 16:  return PIPE_FORMAT_R16_UINT;
+      case 32:  return PIPE_FORMAT_R8G8B8A8_UINT;
+      case 64:  return PIPE_FORMAT_R16G16B16A16_UINT;
+      case 128: return PIPE_FORMAT_R32G32B32A32_UINT;
+      default:  return PIPE_FORMAT_NONE;
+      }
+   }
+
+   static const enum pipe_format candidates[] = {
+      PIPE_FORMAT_R8_UINT,
+      PIPE_FORMAT_R8G8_UINT,
+      PIPE_FORMAT_R16_UINT,
+      PIPE_FORMAT_R8G8B8A8_UINT,
+      PIPE_FORMAT_R16G16_UINT,
+      PIPE_FORMAT_R10G10B10A2_UINT,
+      PIPE_FORMAT_R32_UINT,
+      PIPE_FORMAT_R16G16B16A16_UINT,
+      PIPE_FORMAT_R32G32_UINT,
+      PIPE_FORMAT_R32G32B32A32_UINT,
+   };
+
+   for (unsigned i = 0; i < ARRAY_SIZE(candidates); ++i) {
+      enum pipe_format cand = candidates[i];
+      if (util_format_get_blocksizebits(cand) != bits)
+         continue;
+      if (d3d12_get_resource_rt_format(cand) == res_dxgi_format ||
+          d3d12_get_typeless_format(cand) == res_dxgi_format)
+         return cand;
+   }
+
+   return PIPE_FORMAT_NONE;
+}
+
+static void
+d3d12_clear_texture(struct pipe_context *pctx,
+                    struct pipe_resource *pres,
+                    unsigned level,
+                    const struct pipe_box *box,
+                    const void *data)
+{
+   if (box->width <= 0 || box->height <= 0 || box->depth <= 0)
+      return;
+
+   if (util_format_is_depth_or_stencil(pres->format)) {
+      u_default_clear_texture(pctx, pres, level, box, data);
+      return;
+   }
+
+   struct d3d12_screen *screen = d3d12_screen(pctx->screen);
+   struct d3d12_resource *res = d3d12_resource(pres);
+   ID3D12Resource *d3d12_res = d3d12_resource_resource(res);
+
+   if (d3d12_res) {
+      D3D12_RESOURCE_DESC res_desc = GetDesc(d3d12_res);
+      if (res_desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET) {
+         enum pipe_format uint_format =
+            d3d12_get_clear_uint_format(screen, pres, res_desc.Format);
+
+         if (uint_format != PIPE_FORMAT_NONE &&
+             pctx->screen->is_format_supported(pctx->screen, uint_format,
+                                               pres->target, pres->nr_samples,
+                                               pres->nr_storage_samples,
+                                               PIPE_BIND_RENDER_TARGET)) {
+            struct pipe_surface tmpl;
+            u_surface_default_template(&tmpl, pres);
+            tmpl.format = uint_format;
+            tmpl.level = level;
+            tmpl.first_layer = box->z;
+            tmpl.last_layer = box->z + box->depth - 1;
+
+            union pipe_color_union color = {};
+            util_format_unpack_rgba(uint_format, color.ui, data, 1);
+
+            bool has_layers = screen->base.caps.vs_instanceid &&
+                              screen->base.caps.vs_layer_viewport;
+            if (has_layers || box->depth == 1) {
+               pctx->clear_render_target(pctx, &tmpl, &color,
+                                         box->x, box->y,
+                                         box->width, box->height, false);
+            } else {
+               for (int l = 0; l < box->depth; ++l) {
+                  tmpl.first_layer = tmpl.last_layer = box->z + l;
+                  pctx->clear_render_target(pctx, &tmpl, &color,
+                                            box->x, box->y,
+                                            box->width, box->height, false);
+               }
+            }
+            return;
+         }
+      }
+   }
+
+   if (pres->nr_samples > 1) {
+      u_default_clear_texture(pctx, pres, level, box, data);
+      return;
+   }
+
+   struct pipe_transfer *dst_trans = nullptr;
+   uint8_t *dst_map = static_cast<uint8_t *>(
+      pipe_texture_map_3d(pctx, pres, level,
+                          PIPE_MAP_WRITE | PIPE_MAP_DISCARD_RANGE,
+                          box->x, box->y, box->z,
+                          box->width, box->height, box->depth,
+                          &dst_trans));
+   if (!dst_map)
+      return;
+
+   union util_color uc = {};
+   unsigned blocksize = util_format_get_blocksize(pres->format);
+   assert(blocksize <= sizeof(uc));
+   memcpy(&uc, data, blocksize);
+
+   util_fill_box(dst_map, pres->format,
+                 dst_trans->stride, dst_trans->layer_stride,
+                 0, 0, 0,
+                 box->width, box->height, box->depth, &uc);
+
+   pctx->texture_unmap(pctx, dst_trans);
+}
+
 static void
 d3d12_clear(struct pipe_context *pctx,
             unsigned buffers,
@@ -2202,25 +2399,52 @@ d3d12_need_zero_one_depth_range(struct d3d12_context *ctx)
 }
 
 void
-d3d12_invalidate_context_bindings(struct d3d12_context *ctx, struct d3d12_resource *res) {
+d3d12_invalidate_context_bindings(struct d3d12_context *ctx, struct d3d12_resource *res)
+{
+   struct d3d12_resource_bind_counts *bind_counts = d3d12_get_bind_counts(ctx, res);
+   if (!bind_counts)
+      return;
+
    // For each shader type, if the resource is currently bound as CBV, SRV, or UAV
    // set the context shader_dirty bit.
    for (uint i = 0; i < MESA_SHADER_STAGES; ++i) {
-      if (res->bind_counts[i][D3D12_RESOURCE_BINDING_TYPE_CBV] > 0) {
+      if (bind_counts->counts[i][D3D12_RESOURCE_BINDING_TYPE_CBV] > 0) {
          ctx->shader_dirty[i] |= D3D12_SHADER_DIRTY_CONSTBUF;
       }
 
-      if (res->bind_counts[i][D3D12_RESOURCE_BINDING_TYPE_SRV] > 0) {
+      if (bind_counts->counts[i][D3D12_RESOURCE_BINDING_TYPE_SRV] > 0) {
          ctx->shader_dirty[i] |= D3D12_SHADER_DIRTY_SAMPLER_VIEWS;
       }
 
-      if (res->bind_counts[i][D3D12_RESOURCE_BINDING_TYPE_SSBO] > 0) {
+      if (bind_counts->counts[i][D3D12_RESOURCE_BINDING_TYPE_SSBO] > 0) {
          ctx->shader_dirty[i] |= D3D12_SHADER_DIRTY_SSBO;
       }
 
-      if (res->bind_counts[i][D3D12_RESOURCE_BINDING_TYPE_IMAGE] > 0) {
+      if (bind_counts->counts[i][D3D12_RESOURCE_BINDING_TYPE_IMAGE] > 0) {
          ctx->shader_dirty[i] |= D3D12_SHADER_DIRTY_IMAGE;
       }
+   }
+}
+
+void
+d3d12_unbind_context_resources(struct d3d12_context *ctx)
+{
+   for (unsigned s = 0; s < MESA_SHADER_STAGES; ++s) {
+      mesa_shader_stage stage = (mesa_shader_stage)s;
+
+      d3d12_set_sampler_views(&ctx->base, stage, 0, 0, ARRAY_SIZE(ctx->sampler_views[s]), NULL);
+      for (unsigned i = 0; i < ARRAY_SIZE(ctx->cbufs[s]); ++i) {
+         if (ctx->cbufs[s][i].buffer)
+            d3d12_set_constant_buffer(&ctx->base, stage, i, NULL);
+      }
+      d3d12_set_shader_buffers(&ctx->base, stage, 0, ARRAY_SIZE(ctx->ssbo_views[s]), NULL, 0);
+      d3d12_set_shader_images(&ctx->base, stage, 0, 0, ARRAY_SIZE(ctx->image_views[s]), NULL);
+   }
+
+   if (ctx->bind_counts_table) {
+      assert(_mesa_hash_table_num_entries(ctx->bind_counts_table) == 0);
+      _mesa_hash_table_destroy(ctx->bind_counts_table, NULL);
+      ctx->bind_counts_table = NULL;
    }
 }
 
@@ -2300,7 +2524,9 @@ d3d12_init_graphics_context_functions(struct d3d12_context *ctx)
    ctx->base.clear = d3d12_clear;
    ctx->base.clear_render_target = d3d12_clear_render_target;
    ctx->base.clear_depth_stencil = d3d12_clear_depth_stencil;
+   ctx->base.clear_texture = d3d12_clear_texture;
    ctx->base.draw_vbo = d3d12_draw_vbo;
+   ctx->base.draw_vbo_buffers = util_draw_vbo_buffers;
    ctx->base.launch_grid = d3d12_launch_grid;
    ctx->base.get_timestamp = d3d12_get_timestamp;
 }

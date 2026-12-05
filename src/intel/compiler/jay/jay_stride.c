@@ -27,7 +27,7 @@ max_stride_for_type(enum jay_type T)
 }
 
 static bool
-restrict_mixed_strides(jay_inst *I, unsigned s)
+restrict_mixed_strides(jay_shader *shader, jay_inst *I, unsigned s)
 {
    /* From the hardware spec section "Register Region Restrictions":
     *
@@ -56,12 +56,15 @@ restrict_mixed_strides(jay_inst *I, unsigned s)
           (I->op == JAY_OPCODE_CVT &&
            jay_cvt_src_type(I) == JAY_TYPE_F16 &&
            !jay_type_is_any_float(I->type)) ||
+          (shader->devinfo->ver >= 35 && jay_num_isa_srcs(I) >= 2) ||
           s == 2;
 }
 
 enum jay_stride
-jay_dst_stride_minmax(jay_inst *I, bool do_max)
+jay_dst_stride_minmax(jay_shader *shader, jay_inst *I, bool do_max)
 {
+   assert(I->dst.file == GPR || jay_is_null(I->dst));
+
    enum jay_stride min = min_stride_for_type(I->type);
    enum jay_stride max = max_stride_for_type(I->type);
 
@@ -69,6 +72,11 @@ jay_dst_stride_minmax(jay_inst *I, bool do_max)
     * execution data type to the destination type
     */
    if (I->op == JAY_OPCODE_CVT) {
+      /* ..and refuse mov.u16 dst<4>, src<2>:f */
+      if (min == JAY_STRIDE_2) {
+         max = JAY_STRIDE_4;
+      }
+
       min = MAX2(min, min_stride_for_type(jay_src_type(I, 0)));
 
       /* Conversions between integer and HF must be strided by a DWord on the
@@ -81,17 +89,19 @@ jay_dst_stride_minmax(jay_inst *I, bool do_max)
          min = JAY_STRIDE_4;
    }
 
-   if (I->op == JAY_OPCODE_EXPAND_QUAD) {
+   if (I->op == JAY_OPCODE_EXPAND_QUAD ||
+       I->op == JAY_OPCODE_OFFSET_PACKED_PIXEL_COORDS) {
+      return JAY_STRIDE_4;
+   }
+
+   /* SLICE_REPACK assume its operands use 4-byte stride. */
+   if (I->op == JAY_OPCODE_SLICE_REPACK) {
       return JAY_STRIDE_4;
    }
 
    /* V/UV types are restricted */
    if (I->op == JAY_OPCODE_SHR_ODD_SUBSPANS_BY_4) {
       return JAY_STRIDE_2;
-   }
-
-   if (I->op == JAY_OPCODE_SLICE_REPACK && jay_slice_repack_unpack(I)) {
-      return JAY_STRIDE_4;
    }
 
    /* The src2 restriction quoted above effectively implies we should not stride
@@ -101,12 +111,15 @@ jay_dst_stride_minmax(jay_inst *I, bool do_max)
       return min;
    }
 
-   return (do_max && !restrict_mixed_strides(I, 0)) ? max : min;
+   return (do_max && !restrict_mixed_strides(shader, I, 0)) ? max : min;
 }
 
 enum jay_stride
-jay_src_stride_minmax(jay_inst *I, unsigned s, bool do_max)
+jay_src_stride_minmax(jay_shader *shader, jay_inst *I, unsigned s,
+                      bool do_max)
 {
+   assert(I->src[s].file == GPR);
+
    enum jay_stride min = min_stride_for_type(jay_src_type(I, s));
    enum jay_stride max = max_stride_for_type(jay_src_type(I, s));
 
@@ -118,6 +131,11 @@ jay_src_stride_minmax(jay_inst *I, unsigned s, bool do_max)
    /* BSpec 56640: bfloat sources must be packed */
    if (jay_src_type(I, s) == JAY_TYPE_BF16) {
       return JAY_STRIDE_2;
+   }
+
+   /* SLICE_REPACK assume its operands use 4-byte stride. */
+   if (I->op == JAY_OPCODE_SLICE_REPACK) {
+      return JAY_STRIDE_4;
    }
 
    /* SENDs cannot do any regioning so force exactly the types of the sources
@@ -138,8 +156,8 @@ jay_src_stride_minmax(jay_inst *I, unsigned s, bool do_max)
       max = JAY_STRIDE_4;
    }
 
-   if (restrict_mixed_strides(I, s))
-      return jay_dst_stride_minmax(I, do_max);
+   if (restrict_mixed_strides(shader, I, s) && I->dst.file == GPR)
+      return jay_dst_stride_minmax(shader, I, do_max);
 
-   return (do_max && !restrict_mixed_strides(I, s)) ? max : min;
+   return (do_max && !restrict_mixed_strides(shader, I, s)) ? max : min;
 }
