@@ -1602,6 +1602,12 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret) {
+         const int err = errno;
+         mesa_loge("KGSL GPU_COMMAND ctx=%u submit=%u IBs=%u errno=%d",
+                   req.context_id, queue->device->submit_count, req.numcmds, err);
+         errno = err;
+      }
 
       timestamp = req.timestamp;
    } else {
@@ -1635,6 +1641,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            const int err = errno;
+            mesa_loge("KGSL GPU_AUX_COMMAND ctx=%u submit=%u bind=%u errno=%d",
+                      req.context_id, queue->device->submit_count, i, err);
+            errno = err;
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1774,6 +1784,8 @@ kgsl_device_check_status(struct tu_device *device)
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            mesa_loge("KGSL context reset ctx=%u status=%u",
+                      device->queues[i][q].msm_queue_id, value);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
