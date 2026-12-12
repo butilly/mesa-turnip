@@ -45,6 +45,7 @@
 static void
 applegl_destroy_context(struct glx_context *gc)
 {
+   glx_display_remove_context(gc);
    apple_glx_destroy_context(&gc->driContext, gc->psc->dpy);
    free(gc);
 }
@@ -126,7 +127,7 @@ applegl_swap_buffers(Display *dpy, GLXDrawable drawable)
 
    if (gc != &dummyContext &&
        apple_glx_is_current_drawable(dpy, gc->driContext, drawable))
-      apple_glx_swap_buffers(gc->driContext);
+      apple_glx_swap_buffers(dpy, gc->driContext);
    else
       __glXSendError(dpy, GLXBadCurrentWindow, 0, X_GLXSwapBuffers, false);
 }

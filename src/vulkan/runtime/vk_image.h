@@ -74,6 +74,9 @@ struct vk_image {
    /* VK_EXT_image_compression_control */
    VkImageCompressionFlagsEXT compr_flags;
 
+   /* VK_MESA_image_alignment_control */
+   uint32_t maximum_requested_alignment;
+
    /* wsi_image_create_info::scanout */
    bool wsi_legacy_scanout;
 
@@ -447,6 +450,10 @@ VkImageLayout vk_att_ref_stencil_layout(const VkAttachmentReference2 *att_ref,
                                         const VkAttachmentDescription2 *attachments);
 VkImageLayout vk_att_desc_stencil_layout(const VkAttachmentDescription2 *att_desc,
                                            bool final);
+
+bool vk_depth_and_stencil_layouts_equal(VkImageLayout depth_layout,
+                                        VkImageLayout stencil_layout);
+VkImageLayout vk_depth_to_depth_stencil_layout(VkImageLayout depth_layout);
 
 #ifdef VK_USE_PLATFORM_ANDROID_KHR
 static inline bool
