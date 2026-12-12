@@ -853,7 +853,11 @@ wait_timestamp_safe(int fd,
 
          wait.timeout = timeout_ms;
       } else if (ret == -1) {
-         assert(errno == ETIMEDOUT);
+         const int wait_errno = errno;
+         if (wait_errno != ETIMEDOUT)
+            mesa_loge("KGSL timestamp wait: context=%u timestamp=%u errno=%d",
+                      context_id, timestamp, wait_errno);
+         assert(wait_errno == ETIMEDOUT);
          return VK_TIMEOUT;
       } else {
          return VK_SUCCESS;
@@ -1616,6 +1620,12 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret) {
+         const int submit_errno = errno;
+         mesa_loge("KGSL GPU command: context=%u commands=%u errno=%d",
+                   req.context_id, req.numcmds, submit_errno);
+         errno = submit_errno;
+      }
 
       timestamp = req.timestamp;
    } else {
@@ -1649,6 +1659,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            const int bind_errno = errno;
+            mesa_loge("KGSL bind: context=%u index=%u errno=%d",
+                      req.context_id, i, bind_errno);
+            errno = bind_errno;
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1783,11 +1797,16 @@ kgsl_device_check_status(struct tu_device *device)
          uint32_t value = device->queues[i][q].msm_queue_id;
          VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                        &value, sizeof(value));
-         if (status != VK_SUCCESS)
+         if (status != VK_SUCCESS) {
+            mesa_loge("KGSL reset query: context=%u result=%d",
+                      device->queues[i][q].msm_queue_id, (int)status);
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");
+         }
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            mesa_loge("KGSL context reset: context=%u status=%u",
+                      device->queues[i][q].msm_queue_id, value);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
