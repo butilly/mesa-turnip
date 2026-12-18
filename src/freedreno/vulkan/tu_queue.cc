@@ -559,6 +559,9 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
                       u_trace_submission_data);
 
    if (result != VK_SUCCESS) {
+      mesa_loge("Turnip submit: context=%u submit=%u command_buffers=%u result=%d",
+                queue->msm_queue_id, device->submit_count,
+                vk_submit->command_buffer_count, result);
       pthread_mutex_unlock(&device->submit_mutex);
       goto out;
    }
