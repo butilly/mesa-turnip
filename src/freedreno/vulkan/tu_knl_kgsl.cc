@@ -1616,6 +1616,12 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret) {
+         const int error = errno;
+         mesa_loge("KGSL GPU_COMMAND: queue=%u submit=%u entries=%u errno=%d",
+                   req.context_id, queue->device->submit_count, req.numcmds, error);
+         errno = error;
+      }
 
       timestamp = req.timestamp;
    } else {
@@ -1649,6 +1655,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            const int error = errno;
+            mesa_loge("KGSL GPU_AUX_COMMAND: queue=%u submit=%u bind=%u errno=%d",
+                      req.context_id, queue->device->submit_count, i, error);
+            errno = error;
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1783,11 +1793,17 @@ kgsl_device_check_status(struct tu_device *device)
          uint32_t value = device->queues[i][q].msm_queue_id;
          VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                        &value, sizeof(value));
-         if (status != VK_SUCCESS)
+         if (status != VK_SUCCESS) {
+            mesa_loge("KGSL GET_RESET_STAT: queue=%u errno=%d",
+                      device->queues[i][q].msm_queue_id, errno);
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");
+         }
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            mesa_loge("KGSL reset: queue=%u last_submitted_timestamp=%d status=%u",
+                      device->queues[i][q].msm_queue_id,
+                      p_atomic_read(&device->queues[i][q].fence), value);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
