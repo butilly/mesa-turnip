@@ -839,6 +839,12 @@ wait_timestamp_safe(int fd,
 
          wait.timeout = timeout_ms;
       } else if (ret == -1) {
+         if (errno != ETIMEDOUT) {
+            const int error = errno;
+            mesa_loge("KGSL WAITTIMESTAMP context=%u timestamp=%u errno=%d",
+                      context_id, timestamp, error);
+            errno = error;
+         }
          assert(errno == ETIMEDOUT);
          return VK_TIMEOUT;
       } else {
@@ -1602,6 +1608,12 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret) {
+         const int error = errno;
+         mesa_loge("KGSL GPU_COMMAND context=%u submit=%u previous_timestamp=%d IBs=%u errno=%d",
+                   req.context_id, queue->device->submit_count, queue->fence, req.numcmds, error);
+         errno = error;
+      }
 
       timestamp = req.timestamp;
    } else {
@@ -1635,6 +1647,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            const int error = errno;
+            mesa_loge("KGSL AUX_COMMAND context=%u submit=%u bind_index=%u errno=%d",
+                      req.context_id, queue->device->submit_count, i, error);
+            errno = error;
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1774,6 +1790,8 @@ kgsl_device_check_status(struct tu_device *device)
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            mesa_loge("KGSL GPU_RESET context=%u last_timestamp=%d reset_status=%u",
+                      device->queues[i][q].msm_queue_id, p_atomic_read(&device->queues[i][q].fence), value);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
