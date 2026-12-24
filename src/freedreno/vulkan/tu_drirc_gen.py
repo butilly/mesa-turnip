@@ -37,6 +37,9 @@ def declare_options():
     ]
 
     misc_options = [
+        B("tu_drain_primary_buffers", False,
+          "Clean caches and wait for idle at primary command buffer boundaries",
+          c_name="drain_primary_buffers"),
         # Conservative LRZ (default true) invalidates LRZ on draws with
         # blend and depth-write enabled, because this can lead to incorrect
         # rendering.  Driconf can be used to disable conservative LRZ for
