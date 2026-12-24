@@ -1420,10 +1420,7 @@ kgsl_bind_finalize(struct tu_kgsl_queue_submit *submit)
    }
 }
 
-/* Device-loss diagnostics: a ring of the most recent submits and a dump of
- * the KGSL context state, printed to stderr (and the Mesa log) at the point
- * the device is marked lost.  Logging only; no behaviour change.
- */
+/* Log queue progress and recent submits through the Android-visible Mesa log. */
 struct tu_kgsl_diag_submit {
    uint64_t ns;
    uint32_t ctx;
@@ -1469,9 +1466,8 @@ tu_kgsl_diag_dump(struct tu_device *device, const char *why,
                   const struct tu_queue *queue, int ret, int err)
 {
    int fd = device->fd;
-   fprintf(stderr,
-           "TU_KGSL_DIAG: device lost: %s ret=%d errno=%d (%s) queue_ctx=%u "
-           "family=%u index=%u last_fence=%d dev_submit_count=%u\n",
+   mesa_loge("TU_KGSL_DIAG: device lost: %s ret=%d errno=%d (%s) queue_ctx=%u "
+           "family=%u index=%u last_fence=%d dev_submit_count=%u",
            why, ret, err, err ? strerror(err) : "-",
            queue ? queue->msm_queue_id : 0,
            queue ? queue->vk.queue_family_index : 0,
@@ -1502,10 +1498,9 @@ tu_kgsl_diag_dump(struct tu_device *device, const char *why,
             e_s = errno;
             stat = 0xffffffff;
          }
-         fprintf(stderr,
-                 "TU_KGSL_DIAG: ctx=%u family=%u index=%u fence=%d "
+         mesa_loge("TU_KGSL_DIAG: ctx=%u family=%u index=%u fence=%d "
                  "consumed=%u(e%d) retired=%u(e%d) queued=%u(e%d) "
-                 "reset_stat=0x%x(e%d)\n",
+                 "reset_stat=0x%x(e%d)",
                  ctx, i, q, dq->fence, consumed, e_c, retired, e_r, queued,
                  e_q, stat, e_s);
       }
@@ -1517,16 +1512,13 @@ tu_kgsl_diag_dump(struct tu_device *device, const char *why,
    for (uint32_t i = start; i < end; i++) {
       const struct tu_kgsl_diag_submit *r =
          &tu_kgsl_diag_ring[i % TU_KGSL_DIAG_RING];
-      fprintf(stderr,
-              "TU_KGSL_DIAG: submit[%u] ctx=%u ts=%u cmds=%u binds=%u "
+      mesa_loge("TU_KGSL_DIAG: submit[%u] ctx=%u ts=%u cmds=%u binds=%u "
               "sync=%u(ts=%u ctx=%u) dev_submit=%u ret=%d errno=%d "
-              "age_ms=%.1f\n",
+              "age_ms=%.1f",
               i, r->ctx, r->ts, r->numcmds, r->nbinds, r->sync_type,
               r->sync_ts, r->sync_ctx, r->dev_submit, r->ret, r->err,
               (double) (now - r->ns) / 1e6);
    }
-   fflush(stderr);
-   mesa_loge("TU_KGSL_DIAG: device lost: %s ret=%d errno=%d", why, ret, err);
 }
 
 static VkResult
@@ -1929,7 +1921,7 @@ kgsl_device_check_status(struct tu_device *device)
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
-            fprintf(stderr, "TU_KGSL_DIAG: reset_stat=0x%x on ctx=%u\n",
+            mesa_loge("TU_KGSL_DIAG: reset_stat=0x%x on ctx=%u",
                     value, device->queues[i][q].msm_queue_id);
             tu_kgsl_diag_dump(device, "GPU faulted or hung",
                               &device->queues[i][q], 0, 0);
