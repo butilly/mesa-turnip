@@ -9254,6 +9254,20 @@ draw_wfm(struct tu_cmd_buffer *cmd)
 }
 
 template <chip CHIP>
+static void
+tu_sync_indirect_draw_inputs(struct tu_cmd_buffer *cmd)
+{
+   /* A8xx indirect packets no longer implicitly wait for WFI. Order both
+    * the count and parameter fetches after GPU writes in the same buffer.
+    */
+   if (CHIP == A8XX && cmd->device->instance->drirc.misc.sync_indirect_draws)
+      cmd->state.renderpass_cache.flush_bits |= TU_CMD_FLAG_CACHE_CLEAN |
+                                                TU_CMD_FLAG_WAIT_MEM_WRITES |
+                                                TU_CMD_FLAG_WAIT_FOR_IDLE |
+                                                TU_CMD_FLAG_WAIT_FOR_ME;
+}
+
+template <chip CHIP>
 VKAPI_ATTR void VKAPI_CALL
 tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
                    VkBuffer _buffer,
@@ -9266,6 +9280,7 @@ tu_CmdDrawIndirect(VkCommandBuffer commandBuffer,
    struct tu_cs *cs = &cmd->draw_cs;
 
    tu6_emit_empty_vs_params<CHIP>(cmd);
+   tu_sync_indirect_draw_inputs<CHIP>(cmd);
 
    if (cmd->device->physical_device->info->props.indirect_draw_wfm_quirk)
       draw_wfm(cmd);
@@ -9297,6 +9312,7 @@ tu_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
    struct tu_cs *cs = &cmd->draw_cs;
 
    tu6_emit_empty_vs_params<CHIP>(cmd);
+   tu_sync_indirect_draw_inputs<CHIP>(cmd);
 
    if (cmd->device->physical_device->info->props.indirect_draw_wfm_quirk)
       draw_wfm(cmd);
@@ -9333,6 +9349,7 @@ tu_CmdDrawIndirectCount(VkCommandBuffer commandBuffer,
    struct tu_cs *cs = &cmd->draw_cs;
 
    tu6_emit_empty_vs_params<CHIP>(cmd);
+   tu_sync_indirect_draw_inputs<CHIP>(cmd);
 
    /* It turns out that the firmware we have for a650 only partially fixed the
     * problem with CP_DRAW_INDIRECT_MULTI not waiting for WFI's to complete
@@ -9372,6 +9389,7 @@ tu_CmdDrawIndexedIndirectCount(VkCommandBuffer commandBuffer,
    struct tu_cs *cs = &cmd->draw_cs;
 
    tu6_emit_empty_vs_params<CHIP>(cmd);
+   tu_sync_indirect_draw_inputs<CHIP>(cmd);
 
    draw_wfm(cmd);
 
