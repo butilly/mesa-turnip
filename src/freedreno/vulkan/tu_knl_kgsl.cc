@@ -1420,6 +1420,107 @@ kgsl_bind_finalize(struct tu_kgsl_queue_submit *submit)
    }
 }
 
+/* Log queue progress and recent submits through the Android-visible Mesa log. */
+struct tu_kgsl_diag_submit {
+   uint64_t ns;
+   uint32_t ctx;
+   uint32_t ts;
+   uint32_t numcmds;
+   uint32_t nbinds;
+   uint32_t sync_type;
+   uint32_t sync_ts;
+   uint32_t sync_ctx;
+   uint32_t dev_submit;
+   int ret;
+   int err;
+};
+
+#define TU_KGSL_DIAG_RING 16
+static struct tu_kgsl_diag_submit tu_kgsl_diag_ring[TU_KGSL_DIAG_RING];
+static uint32_t tu_kgsl_diag_idx;
+
+static void
+tu_kgsl_diag_record(const struct tu_kgsl_diag_submit *rec)
+{
+   uint32_t i = p_atomic_inc_return(&tu_kgsl_diag_idx) - 1;
+   tu_kgsl_diag_ring[i % TU_KGSL_DIAG_RING] = *rec;
+}
+
+static uint32_t
+tu_kgsl_diag_read_ts(int fd, uint32_t ctx, uint32_t type, int *err)
+{
+   struct kgsl_cmdstream_readtimestamp_ctxtid req = {
+      .context_id = ctx,
+      .type = type,
+   };
+   *err = 0;
+   if (ioctl(fd, IOCTL_KGSL_CMDSTREAM_READTIMESTAMP_CTXTID, &req) < 0) {
+      *err = errno;
+      return 0;
+   }
+   return req.timestamp;
+}
+
+static void
+tu_kgsl_diag_dump(struct tu_device *device, const char *why,
+                  const struct tu_queue *queue, int ret, int err)
+{
+   int fd = device->fd;
+   mesa_loge("TU_KGSL_DIAG: device lost: %s ret=%d errno=%d (%s) queue_ctx=%u "
+           "family=%u index=%u last_fence=%d dev_submit_count=%u",
+           why, ret, err, err ? strerror(err) : "-",
+           queue ? queue->msm_queue_id : 0,
+           queue ? queue->vk.queue_family_index : 0,
+           queue ? queue->vk.index_in_family : 0,
+           queue ? queue->fence : -1, device->submit_count);
+
+   for (unsigned i = 0; i < TU_MAX_QUEUE_FAMILIES; i++) {
+      for (unsigned q = 0; q < device->queue_count[i]; q++) {
+         const struct tu_queue *dq = &device->queues[i][q];
+         if (vk_queue_is_emulated(&dq->vk))
+            continue;
+         uint32_t ctx = dq->msm_queue_id;
+         int e_c, e_r, e_q;
+         uint32_t consumed =
+            tu_kgsl_diag_read_ts(fd, ctx, KGSL_TIMESTAMP_CONSUMED, &e_c);
+         uint32_t retired =
+            tu_kgsl_diag_read_ts(fd, ctx, KGSL_TIMESTAMP_RETIRED, &e_r);
+         uint32_t queued =
+            tu_kgsl_diag_read_ts(fd, ctx, KGSL_TIMESTAMP_QUEUED, &e_q);
+         uint32_t stat = ctx;
+         struct kgsl_device_getproperty gp = {
+            .type = KGSL_PROP_GPU_RESET_STAT,
+            .value = &stat,
+            .sizebytes = sizeof(stat),
+         };
+         int e_s = 0;
+         if (ioctl(fd, IOCTL_KGSL_DEVICE_GETPROPERTY, &gp) < 0) {
+            e_s = errno;
+            stat = 0xffffffff;
+         }
+         mesa_loge("TU_KGSL_DIAG: ctx=%u family=%u index=%u fence=%d "
+                 "consumed=%u(e%d) retired=%u(e%d) queued=%u(e%d) "
+                 "reset_stat=0x%x(e%d)",
+                 ctx, i, q, dq->fence, consumed, e_c, retired, e_r, queued,
+                 e_q, stat, e_s);
+      }
+   }
+
+   uint32_t end = p_atomic_read(&tu_kgsl_diag_idx);
+   uint32_t start = end > TU_KGSL_DIAG_RING ? end - TU_KGSL_DIAG_RING : 0;
+   uint64_t now = os_time_get_nano();
+   for (uint32_t i = start; i < end; i++) {
+      const struct tu_kgsl_diag_submit *r =
+         &tu_kgsl_diag_ring[i % TU_KGSL_DIAG_RING];
+      mesa_loge("TU_KGSL_DIAG: submit[%u] ctx=%u ts=%u cmds=%u binds=%u "
+              "sync=%u(ts=%u ctx=%u) dev_submit=%u ret=%d errno=%d "
+              "age_ms=%.1f",
+              i, r->ctx, r->ts, r->numcmds, r->nbinds, r->sync_type,
+              r->sync_ts, r->sync_ctx, r->dev_submit, r->ret, r->err,
+              (double) (now - r->ns) / 1e6);
+   }
+}
+
 static VkResult
 kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                   struct vk_sync_wait *waits, uint32_t wait_count,
@@ -1602,8 +1703,26 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      int cmd_err = ret ? errno : 0;
 
       timestamp = req.timestamp;
+      {
+         struct tu_kgsl_diag_submit rec = {
+            .ns = os_time_get_nano(),
+            .ctx = queue->msm_queue_id,
+            .ts = req.timestamp,
+            .numcmds = req.numcmds,
+            .nbinds = 0,
+            .sync_type = has_sync ? sync.type : 0,
+            .sync_ts = has_sync && sync.type == KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP ? ts.timestamp : 0,
+            .sync_ctx = has_sync && sync.type == KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP ? ts.context_id : 0,
+            .dev_submit = queue->device->submit_count,
+            .ret = ret,
+            .err = cmd_err,
+         };
+         tu_kgsl_diag_record(&rec);
+      }
+      errno = cmd_err;
    } else {
       /* kgsl doesn't support multiple bind commands at once */
       uint32_t i = 0;
@@ -1633,8 +1752,28 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
          };
          ret = safe_ioctl(queue->device->physical_device->local_fd,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
+         int bind_err = ret ? errno : 0;
+         {
+            struct tu_kgsl_diag_submit rec = {
+               .ns = os_time_get_nano(),
+               .ctx = queue->msm_queue_id,
+               .ts = req.timestamp,
+               .numcmds = 0,
+               .nbinds = i + 1,
+               .sync_type = do_sync ? sync.type : 0,
+               .sync_ts = do_sync && sync.type == KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP ? ts.timestamp : 0,
+               .sync_ctx = do_sync && sync.type == KGSL_CMD_SYNCPOINT_TYPE_TIMESTAMP ? ts.context_id : 0,
+               .dev_submit = queue->device->submit_count,
+               .ret = ret,
+               .err = bind_err,
+            };
+            tu_kgsl_diag_record(&rec);
+         }
 
          if (ret) {
+            tu_kgsl_diag_dump(queue->device, "bind submit failed", queue,
+                              ret, bind_err);
+            errno = bind_err;
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1688,6 +1827,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
    kgsl_syncobj_destroy(&wait_sync);
 
    if (ret) {
+      int submit_err = errno;
+      tu_kgsl_diag_dump(queue->device, "submit failed", queue, ret,
+                        submit_err);
+      errno = submit_err;
       result = vk_device_set_lost(&queue->device->vk, "submit failed: %s\n",
                                   strerror(errno));
       goto fail_submit;
@@ -1769,11 +1912,19 @@ kgsl_device_check_status(struct tu_device *device)
          uint32_t value = device->queues[i][q].msm_queue_id;
          VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                        &value, sizeof(value));
-         if (status != VK_SUCCESS)
+         if (status != VK_SUCCESS) {
+            int stat_err = errno;
+            tu_kgsl_diag_dump(device, "reset status query failed",
+                              &device->queues[i][q], -1, stat_err);
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");
+         }
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            mesa_loge("TU_KGSL_DIAG: reset_stat=0x%x on ctx=%u",
+                    value, device->queues[i][q].msm_queue_id);
+            tu_kgsl_diag_dump(device, "GPU faulted or hung",
+                              &device->queues[i][q], 0, 0);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
