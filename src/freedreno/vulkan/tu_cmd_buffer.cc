@@ -5466,6 +5466,14 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
       cmd_buffer->state.cache.flush_bits |=
          TU_CMD_FLAG_CCU_CLEAN_COLOR |
          TU_CMD_FLAG_CCU_CLEAN_DEPTH;
+      /* Keep back-to-back primary buffers ordered even when packed into
+       * one KGSL submit, where there is no intervening kernel flush.
+       */
+      if (CHIP == A8XX && cmd_buffer->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
+          cmd_buffer->device->instance->drirc.misc.drain_primary_buffers)
+         cmd_buffer->state.cache.flush_bits |= TU_CMD_FLAG_ALL_CLEAN |
+                                               TU_CMD_FLAG_WAIT_FOR_IDLE |
+                                               TU_CMD_FLAG_WAIT_FOR_ME;
       tu_emit_cache_flush<CHIP>(cmd_buffer);
    }
 
