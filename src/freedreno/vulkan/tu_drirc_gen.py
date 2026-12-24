@@ -46,6 +46,9 @@ def declare_options():
         B("tu_sync_indirect_draws", False,
           "Wait for GPU writes before fetching indirect draw parameters",
           c_name="sync_indirect_draws"),
+        B("tu_disable_sampled_storage_ubwc", False,
+          "Disable UBWC for sampled storage images on A8xx",
+          c_name="disable_sampled_storage_ubwc"),
         # Conservative LRZ (default true) invalidates LRZ on draws with
         # blend and depth-write enabled, because this can lead to incorrect
         # rendering.  Driconf can be used to disable conservative LRZ for

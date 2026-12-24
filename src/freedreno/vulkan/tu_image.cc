@@ -693,6 +693,15 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
       ubwc_enabled = false;
    }
 
+   /* Avoid fast-clear metadata transitions between shader writes and
+    * texture reads. Explicit compressed modifiers still take precedence.
+    */
+   if (device->physical_device->info->chip == A8XX &&
+       device->instance->drirc.misc.disable_sampled_storage_ubwc &&
+       (pCreateInfo->usage & VK_IMAGE_USAGE_STORAGE_BIT) &&
+       (pCreateInfo->usage & VK_IMAGE_USAGE_SAMPLED_BIT))
+      ubwc_enabled = false;
+
    if (TU_DEBUG(NOUBWC)) {
       ubwc_enabled = false;
    }
