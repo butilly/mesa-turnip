@@ -9715,6 +9715,15 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
 
    cmd->device->autotune->emit_reset_rp_hash_draw_state(cmd, cs);
 
+   /* Buffer-end waits cannot order producers and compute consumers in
+    * the same buffer. Reuse the normal flush point before loading inputs,
+    * including indirect dispatch parameters.
+    */
+   if (CHIP == A8XX && cmd->device->instance->drirc.misc.sync_compute_inputs)
+      cmd->state.cache.flush_bits |= TU_CMD_FLAG_ALL_CLEAN |
+                                     TU_CMD_FLAG_ALL_INVALIDATE |
+                                     TU_CMD_FLAG_WAIT_FOR_IDLE;
+
    /* TODO: We could probably flush less if we add a compute_flush_bits
     * bitfield.
     */
