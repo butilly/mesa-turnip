@@ -35,6 +35,7 @@ struct tu_queue
 
    unsigned render_pass_idx;
 
+   uint64_t loss_submit_info; /* Atomic snapshot: submit index and Vulkan buffer count. */
    int fence;           /* timestamp/fence of the last queue submission */
 };
 VK_DEFINE_HANDLE_CASTS(tu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
