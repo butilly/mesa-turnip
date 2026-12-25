@@ -37,6 +37,12 @@ def declare_options():
     ]
 
     misc_options = [
+        B("tu_drain_primary_writes", False,
+          "Drain outstanding writes at primary command buffer boundaries on A8xx",
+          c_name="drain_primary_writes"),
+        B("tu_report_kgsl_faults", False,
+          "Request KGSL context fault reports on A8xx",
+          c_name="report_kgsl_faults"),
         # Conservative LRZ (default true) invalidates LRZ on draws with
         # blend and depth-write enabled, because this can lead to incorrect
         # rendering.  Driconf can be used to disable conservative LRZ for
