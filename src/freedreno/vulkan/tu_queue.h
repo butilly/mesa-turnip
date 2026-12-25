@@ -35,6 +35,12 @@ struct tu_queue
 
    unsigned render_pass_idx;
 
+   /* Updated under device->submit_mutex. ioctl time is part of backend. */
+   struct {
+      uint64_t start, lock, prepare, tune, backend, ioctl_ns;
+      unsigned submits, buffers, commands;
+   } timings;
+
    int fence;           /* timestamp/fence of the last queue submission */
 };
 VK_DEFINE_HANDLE_CASTS(tu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)

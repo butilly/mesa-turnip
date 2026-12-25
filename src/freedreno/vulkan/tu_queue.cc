@@ -8,6 +8,7 @@
  */
 
 #include "tu_queue.h"
+#include "util/os_time.h"
 
 #include "vk_util.h"
 
@@ -433,7 +434,11 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
    if (TU_DEBUG(LOG_SKIP_GMEM_OPS))
       tu_dbg_log_gmem_load_store_skips(device);
 
+   const uint64_t start = os_time_get_nano();
    pthread_mutex_lock(&device->submit_mutex);
+   const uint64_t locked = os_time_get_nano();
+   uint64_t prepared, tuned, backend_start, end;
+   auto &stats = queue->timings;
 
    struct tu_cmd_buffer **cmd_buffers =
       (struct tu_cmd_buffer **) vk_submit->command_buffers;
@@ -496,7 +501,9 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
       }
    }
 
+   prepared = os_time_get_nano();
    autotune_cs = device->autotune->on_submit(cmd_buffers, cmdbuf_count);
+   tuned = os_time_get_nano();
    if (autotune_cs) {
       submit_add_entries(device, submit, &dump_cmds, autotune_cs->entries,
                          autotune_cs->entry_count);
@@ -553,10 +560,28 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
    }
 #endif
 
+   backend_start = os_time_get_nano();
    result =
       tu_queue_submit(queue, submit, vk_submit->waits, vk_submit->wait_count,
                       vk_submit->signals, vk_submit->signal_count,
                       u_trace_submission_data);
+   end = os_time_get_nano();
+   if (!stats.start)
+      stats.start = start;
+   stats.submits++;
+   stats.buffers += cmdbuf_count;
+   stats.lock += locked - start;
+   stats.prepare += (prepared - locked) + (backend_start - tuned);
+   stats.tune += tuned - prepared;
+   stats.backend += end - backend_start;
+   if (end - stats.start >= 5000000000ull) {
+      mesa_logw("TU phases ctx=%u window_ms=%.1f submits=%u buffers=%u gpu_cmds=%u lock_ms=%.2f prepare_ms=%.2f tune_ms=%.2f backend_ms=%.2f ioctl_ms=%.2f",
+                queue->msm_queue_id, (end - stats.start) * 1e-6, stats.submits,
+                stats.buffers, stats.commands, stats.lock * 1e-6, stats.prepare * 1e-6,
+                stats.tune * 1e-6, stats.backend * 1e-6, stats.ioctl_ns * 1e-6);
+      stats = {};
+      stats.start = end;
+   }
 
    if (result != VK_SUCCESS) {
       pthread_mutex_unlock(&device->submit_mutex);
@@ -625,6 +650,7 @@ tu_queue_init(struct tu_device *device,
       return result;
 
    queue->device = device;
+   queue->timings = {};
    queue->type = type;
    queue->fence = -1;
    queue->priority = -1;

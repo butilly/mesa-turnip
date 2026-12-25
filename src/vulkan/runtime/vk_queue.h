@@ -57,6 +57,12 @@ struct vk_queue {
    /* Which queue this is within the queue family */
    uint32_t index_in_family;
 
+   /* QueueSubmit2 host timing for externally synchronized queues. */
+   struct {
+      uint64_t start, create, merge, submit;
+      unsigned calls, batches;
+   } host_stats;
+
    /** Driver queue submit hook
     *
     * When using the common implementation of vkQueueSubmit(), this function

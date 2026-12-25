@@ -19,6 +19,7 @@
 #include "util/libsync.h"
 #include "util/os_file.h"
 #include "util/timespec.h"
+#include "util/os_time.h"
 #include "util/u_debug.h"
 #include "util/u_vector.h"
 #include "vk_util.h"
@@ -1600,8 +1601,13 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
          req.numobjs = obj_idx;
       }
 
+      const uint64_t before_ioctl = os_time_get_nano();
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (!ret) {
+         queue->timings.ioctl_ns += os_time_get_nano() - before_ioctl;
+         queue->timings.commands++;
+      }
 
       timestamp = req.timestamp;
    } else {
