@@ -5467,6 +5467,15 @@ tu_EndCommandBuffer(VkCommandBuffer commandBuffer)
       cmd_buffer->state.cache.flush_bits |=
          TU_CMD_FLAG_CCU_CLEAN_COLOR |
          TU_CMD_FLAG_CCU_CLEAN_DEPTH;
+      /* Include UCHE and CP writes even when tracking found no pending
+       * clean. Drain the GPU here before the next primary can consume them.
+       */
+      if (CHIP == A8XX && cmd_buffer->vk.level == VK_COMMAND_BUFFER_LEVEL_PRIMARY &&
+          cmd_buffer->device->instance->drirc.misc.drain_primary_writes) {
+         mesa_logi_once("TU A8xx primary write drain enabled");
+         cmd_buffer->state.cache.flush_bits |=
+            TU_CMD_FLAG_ALL_CLEAN | TU_CMD_FLAG_WAIT_FOR_IDLE;
+      }
       tu_emit_cache_flush<CHIP>(cmd_buffer);
    }
 
