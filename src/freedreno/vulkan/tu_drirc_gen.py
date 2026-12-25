@@ -37,9 +37,9 @@ def declare_options():
     ]
 
     misc_options = [
-        B("tu_wait_for_ccu_switch", False,
-          "Wait for idle before switching CCU and VPC memory layouts",
-          c_name="wait_for_ccu_switch"),
+        B("tu_report_kgsl_faults", False,
+          "Request KGSL context fault reports on A8xx",
+          c_name="report_kgsl_faults"),
         # Conservative LRZ (default true) invalidates LRZ on draws with
         # blend and depth-write enabled, because this can lead to incorrect
         # rendering.  Driconf can be used to disable conservative LRZ for

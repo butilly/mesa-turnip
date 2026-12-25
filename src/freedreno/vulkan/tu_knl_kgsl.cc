@@ -56,11 +56,26 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
               KGSL_CONTEXT_PREAMBLE,
    };
 
+   const unsigned base_flags = req.flags;
+   queue->report_kgsl_faults = dev->physical_device->info->chip == A8XX &&
+                               dev->instance->drirc.misc.report_kgsl_faults;
+   if (queue->report_kgsl_faults)
+      req.flags |= KGSL_CONTEXT_FAULT_INFO;
+
    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   if (ret && queue->report_kgsl_faults) {
+      mesa_logw("TU-loss fault-info rejected errno=%d, retrying original flags", errno);
+      queue->report_kgsl_faults = false;
+      req = {};
+      req.flags = base_flags;
+      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   }
    if (ret)
       return ret;
 
    queue->msm_queue_id = req.drawctxt_id;
+   if (queue->report_kgsl_faults)
+      mesa_logi("TU-loss fault-info requested queue=%u flags=%#x", req.drawctxt_id, req.flags);
 
    return 0;
 }
@@ -812,15 +827,69 @@ get_relative_ms(uint64_t abs_timeout_ns)
    return abs_timeout_ms - cur_time_ms;
 }
 
+/* Query only on failures. Bound both the kernel-provided counts and log volume. */
+static void
+kgsl_log_faults(int fd, const struct tu_queue *queue, const char *where)
+{
+   if (!queue->report_kgsl_faults)
+      return;
+
+   const unsigned id = queue->msm_queue_id;
+   struct kgsl_fault_report report = {};
+   report.context_id = id;
+   auto query = [&](const char *stage) {
+      if (!ioctl(fd, IOCTL_KGSL_GET_FAULT_REPORT, &report))
+         return true;
+      mesa_loge("TU-loss fault queue=%u at=%s stage=%s errno=%d", id, where, stage, errno);
+      return false;
+   };
+   if (!query("types"))
+      return;
+
+   struct kgsl_fault faults[KGSL_FAULT_TYPE_MAX] = {};
+   const unsigned n = report.faultnents;
+   if (!n || n > ARRAY_SIZE(faults)) {
+      mesa_loge("TU-loss fault queue=%u at=%s types=%u", id, where, n);
+      return;
+   }
+   report.faultlist = (uintptr_t) faults;
+   report.faultsize = sizeof(faults[0]);
+   if (!query("counts"))
+      return;
+
+   for (unsigned i = 0; i < n; ++i) {
+      struct kgsl_fault &f = faults[i];
+      mesa_loge("TU-loss fault queue=%u at=%s type=%u count=%u", id, where, f.type, f.count);
+      if (f.type != KGSL_FAULT_TYPE_PAGEFAULT || !f.count)
+         continue;
+
+      struct kgsl_pagefault_report pages[16] = {};
+      const unsigned count = MIN2(f.count, ARRAY_SIZE(pages));
+      f.count = count;
+      f.fault = (uintptr_t) pages;
+      f.size = sizeof(pages[0]);
+      report.faultlist = (uintptr_t) &f;
+      report.faultnents = 1;
+      if (!query("pages"))
+         return;
+      for (unsigned j = 0; j < MIN2(count, f.count); ++j) {
+         mesa_loge("TU-loss page queue=%u at=%s flags=%#x gpu_va=%#llx", id,
+                   where, pages[j].fault_type, (unsigned long long) pages[j].fault_addr);
+      }
+      return;
+   }
+}
+
 /* safe_ioctl is not enough as restarted waits would not adjust the timeout
  * which could lead to waiting substantially longer than requested
  */
 static VkResult
 wait_timestamp_safe(int fd,
-                    unsigned int context_id,
+                    const struct tu_queue *queue,
                     unsigned int timestamp,
                     uint64_t abs_timeout_ns)
 {
+   const unsigned context_id = queue->msm_queue_id;
    struct kgsl_device_waittimestamp_ctxtid wait = {
       .context_id = context_id,
       .timestamp = timestamp,
@@ -842,6 +911,8 @@ wait_timestamp_safe(int fd,
          if (errno != ETIMEDOUT) {
             const int err = errno;
             mesa_loge("TU-loss wait queue=%u timestamp=%u errno=%d", context_id, timestamp, err);
+            if (err == EPROTO)
+               kgsl_log_faults(fd, queue, "wait");
             errno = err;
          }
          assert(errno == ETIMEDOUT);
@@ -858,7 +929,7 @@ kgsl_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
 {
    uint64_t abs_timeout_ns = os_time_get_nano() + timeout_ns;
 
-   return wait_timestamp_safe(queue->device->fd, queue->msm_queue_id,
+   return wait_timestamp_safe(queue->device->fd, queue,
                               fence, abs_timeout_ns);
 }
 
@@ -907,7 +978,7 @@ kgsl_syncobj_wait(struct tu_device *device,
       return VK_TIMEOUT;
 
    case KGSL_SYNCOBJ_STATE_TS: {
-      return wait_timestamp_safe(device->fd, s->queue->msm_queue_id,
+      return wait_timestamp_safe(device->fd, s->queue,
                                  s->timestamp, abs_timeout_ns);
    }
 
@@ -1005,7 +1076,7 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
    }
 
    if (u_vector_length(&poll_fds) == 0) {
-      result = wait_timestamp_safe(device->fd, queue->msm_queue_id,
+      result = wait_timestamp_safe(device->fd, queue,
                                    lowest_timestamp, MIN2(abs_timeout_ns, INT64_MAX));
    } else {
       int ret, i;
@@ -1791,6 +1862,8 @@ kgsl_device_check_status(struct tu_device *device)
             mesa_loge("TU-loss reset queue=%u submit=%u buffers=%u fence=%d reset=%d errno=%d",
                       queue->msm_queue_id, (unsigned)(info >> 32), (unsigned)info,
                       (int)p_atomic_read(&queue->fence), status == VK_SUCCESS ? (int)value : -1, err);
+            kgsl_log_faults(device->fd, queue, "reset");
+            errno = err;
          }
          if (status != VK_SUCCESS)
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");

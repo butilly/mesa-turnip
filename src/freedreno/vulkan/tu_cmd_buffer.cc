@@ -761,11 +761,7 @@ tu_emit_cache_flush_ccu(struct tu_cmd_buffer *cmd_buffer,
     * to emit a WFI when changing a subset of CCU state.
     */
    if (ccu_state != cmd_buffer->state.ccu_state) {
-      /* A8xx also repartitions VPC position buffers on a layout switch.
-       * For affected workloads drain the previous pass before reprogramming.
-       */
-      const bool wait_idle = CHIP == A6XX ||
-         (CHIP == A8XX && cmd_buffer->device->instance->drirc.misc.wait_for_ccu_switch);
+      const bool wait_idle = CHIP == A6XX;
       if (cmd_buffer->state.ccu_state != TU_CMD_CCU_GMEM) {
          cmd_buffer->state.cache.flush_bits |=
             TU_CMD_FLAG_CCU_CLEAN_COLOR |
