@@ -22,6 +22,8 @@
  */
 
 #include "vk_queue.h"
+#include "util/log.h"
+#include "util/os_time.h"
 
 #include "util/perf/cpu_trace.h"
 #include "util/u_debug.h"
@@ -1295,6 +1297,8 @@ vk_common_QueueSubmit2(VkQueue _queue,
       }
    }
 
+   const uint64_t start = os_time_get_nano();
+   uint64_t create_ns = 0;
    struct vk_queue_submit *last_submit = NULL;
    for (uint32_t i = 0; i < submitCount; i++) {
       struct vulkan_submit_info info = {
@@ -1309,7 +1313,9 @@ vk_common_QueueSubmit2(VkQueue _queue,
          .is_protected = !!(pSubmits[i].flags & VK_SUBMIT_PROTECTED_BIT),
       };
       struct vk_queue_submit *submit;
+      const uint64_t before = os_time_get_nano();
       result = vk_queue_submit_create(queue, &info, &submit);
+      create_ns += os_time_get_nano() - before;
       if (unlikely(result != VK_SUCCESS))
          return result;
 
@@ -1318,10 +1324,31 @@ vk_common_QueueSubmit2(VkQueue _queue,
          return result;
    }
 
+   const uint64_t ready = os_time_get_nano();
    if (last_submit != NULL) {
       result = vk_queue_submit(queue, last_submit);
       if (unlikely(result != VK_SUCCESS))
          return result;
+   }
+
+   if (!queue->internally_synchronized) {
+      const uint64_t end = os_time_get_nano();
+      if (!queue->host_stats.start)
+         queue->host_stats.start = start;
+      queue->host_stats.calls++;
+      queue->host_stats.batches += submitCount;
+      queue->host_stats.create += create_ns;
+      queue->host_stats.merge += ready - start - create_ns;
+      queue->host_stats.submit += end - ready;
+      if (end - queue->host_stats.start >= 5000000000ull) {
+         mesa_logw("TU host q=%u/%u window_ms=%.1f calls=%u batches=%u create_ms=%.2f merge_ms=%.2f final_submit_ms=%.2f",
+                   queue->queue_family_index, queue->index_in_family,
+                   (end - queue->host_stats.start) * 1e-6, queue->host_stats.calls,
+                   queue->host_stats.batches, queue->host_stats.create * 1e-6,
+                   queue->host_stats.merge * 1e-6, queue->host_stats.submit * 1e-6);
+         memset(&queue->host_stats, 0, sizeof(queue->host_stats));
+         queue->host_stats.start = end;
+      }
    }
 
    return VK_SUCCESS;
