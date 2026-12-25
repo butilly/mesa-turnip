@@ -1999,6 +1999,9 @@ tu_init_dri_options(struct tu_instance *instance)
 
    turnip_parse_dri_options(&instance->drirc, &params);
 
+   if (instance->drirc.misc.wait_for_ccu_switch)
+      mesa_logi("TU-loss A8xx CCU switch wait enabled for %s", params.applicationName);
+
    if (TU_DEBUG(NO_CONCURRENT_BINNING))
       instance->drirc.perf.allow_concurrent_binning = false;
    if (TU_DEBUG(FORCE_CONCURRENT_BINNING))
