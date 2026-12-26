@@ -280,7 +280,11 @@ update_draw_stats(struct fd_context *ctx, const struct pipe_draw_info *info,
          }
       }
 
-      ctx->stats.prims_generated += prims;
+      /* Exclude internal draws while queries are paused, matching the
+       * hardware-backed primitives-generated queries on a6xx+.
+       */
+      if (ctx->active_queries)
+         ctx->stats.prims_generated += prims;
 
       if (ctx->streamout.num_targets > 0) {
          /* Clip the prims we're writing to the size of the SO buffers. */
@@ -642,6 +646,10 @@ fd_launch_grid(struct pipe_context *pctx,
       resource_written(batch, *res);
    }
 
+   /* Track resources referenced through pipe_grid_info::globals. */
+   for (unsigned i = 0; i < info->num_globals; i++)
+      resource_written(batch, info->globals[i]);
+
    if (info->indirect)
       resource_read(batch, info->indirect);
 
@@ -677,8 +685,10 @@ fd_draw_init(struct pipe_context *pctx)
 {
    if (FD_DBG(DDRAW) || FD_DBG(FLUSH)) {
       pctx->draw_vbo = fd_draw_vbo_dbg;
+      pctx->draw_vbo_buffers = util_draw_vbo_buffers;
    } else {
       pctx->draw_vbo = fd_draw_vbo;
+      pctx->draw_vbo_buffers = util_draw_vbo_buffers;
    }
 
    pctx->clear = fd_clear;
