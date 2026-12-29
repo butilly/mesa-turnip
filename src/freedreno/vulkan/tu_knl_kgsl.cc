@@ -826,17 +826,30 @@ get_relative_ms(uint64_t abs_timeout_ns)
    return abs_timeout_ms - cur_time_ms;
 }
 
+static void
+kgsl_log_loss(struct tu_queue *queue, const char *op, int error,
+              uint32_t timestamp, uint32_t reset)
+{
+   const int saved_errno = errno;
+   const uint64_t info = p_atomic_read(&queue->last_submit_info);
+   mesa_loge("TU_LOSS op=%s queue=%u last_submit=%u cbs=%u errno=%d "
+             "timestamp=%u last_fence=%d reset=%u",
+             op, queue->msm_queue_id, (uint32_t) (info >> 32), (uint32_t) info,
+             error, timestamp, p_atomic_read(&queue->fence), reset);
+   errno = saved_errno;
+}
+
 /* safe_ioctl is not enough as restarted waits would not adjust the timeout
  * which could lead to waiting substantially longer than requested
  */
 static VkResult
 wait_timestamp_safe(int fd,
-                    unsigned int context_id,
+                    struct tu_queue *queue,
                     unsigned int timestamp,
                     uint64_t abs_timeout_ns)
 {
    struct kgsl_device_waittimestamp_ctxtid wait = {
-      .context_id = context_id,
+      .context_id = queue->msm_queue_id,
       .timestamp = timestamp,
       .timeout = get_relative_ms(abs_timeout_ns),
    };
@@ -853,6 +866,8 @@ wait_timestamp_safe(int fd,
 
          wait.timeout = timeout_ms;
       } else if (ret == -1) {
+         if (errno != ETIMEDOUT || abs_timeout_ns >= INT64_MAX)
+            kgsl_log_loss(queue, "wait_timestamp", errno, timestamp, 0);
          assert(errno == ETIMEDOUT);
          return VK_TIMEOUT;
       } else {
@@ -867,7 +882,7 @@ kgsl_queue_wait_fence(struct tu_queue *queue, uint32_t fence,
 {
    uint64_t abs_timeout_ns = os_time_get_nano() + timeout_ns;
 
-   return wait_timestamp_safe(queue->device->fd, queue->msm_queue_id,
+   return wait_timestamp_safe(queue->device->fd, queue,
                               fence, abs_timeout_ns);
 }
 
@@ -916,7 +931,7 @@ kgsl_syncobj_wait(struct tu_device *device,
       return VK_TIMEOUT;
 
    case KGSL_SYNCOBJ_STATE_TS: {
-      return wait_timestamp_safe(device->fd, s->queue->msm_queue_id,
+      return wait_timestamp_safe(device->fd, s->queue,
                                  s->timestamp, abs_timeout_ns);
    }
 
@@ -1014,7 +1029,7 @@ kgsl_syncobj_wait_any(struct tu_device* device, struct kgsl_syncobj **syncobjs, 
    }
 
    if (u_vector_length(&poll_fds) == 0) {
-      result = wait_timestamp_safe(device->fd, queue->msm_queue_id,
+      result = wait_timestamp_safe(device->fd, queue,
                                    lowest_timestamp, MIN2(abs_timeout_ns, INT64_MAX));
    } else {
       int ret, i;
@@ -1616,6 +1631,8 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret)
+         kgsl_log_loss(queue, "gpu_command", errno, req.timestamp, 0);
 
       timestamp = req.timestamp;
    } else {
@@ -1649,6 +1666,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            kgsl_log_loss(queue, "bind", errno, req.timestamp, 0);
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1783,11 +1801,14 @@ kgsl_device_check_status(struct tu_device *device)
          uint32_t value = device->queues[i][q].msm_queue_id;
          VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                        &value, sizeof(value));
-         if (status != VK_SUCCESS)
+         if (status != VK_SUCCESS) {
+            kgsl_log_loss(&device->queues[i][q], "reset_query", errno, 0, 0);
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");
+         }
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            kgsl_log_loss(&device->queues[i][q], "gpu_reset", 0, 0, value);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
