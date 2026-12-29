@@ -3238,6 +3238,8 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
       (!border_color_without_format ||
        !physical_device->instance->drirc.misc.enable_d24s8_border_color_workaround);
    device->use_lrz = !TU_DEBUG_START(NOLRZ);
+   if (physical_device->instance->drirc.misc.disable_attachment_ubwc)
+      mesa_logw("TU_UBWC private attachment compression disabled");
 
    tu_gpu_tracepoint_config_variable();
 

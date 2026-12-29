@@ -46,6 +46,10 @@ def declare_options():
           "Disable conservative LRZ",
           c_name="disable_conservative_lrz"),
 
+        B("tu_disable_attachment_ubwc", False,
+          "Disable UBWC for private color and depth/stencil attachments",
+          c_name="disable_attachment_ubwc"),
+
         B("tu_trace_kgsl_reset", False,
           "Record GPU progress for KGSL reset diagnostics",
           c_name="trace_kgsl_reset"),
