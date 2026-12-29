@@ -1525,6 +1525,20 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
    VkResult result = VK_SUCCESS;
 
+   if (submit->commands.size && !submit->bind_cmds.size &&
+       queue->device->instance->drirc.misc.pace_kgsl_submits) {
+      const int previous = p_atomic_read(&queue->fence);
+      if (previous < 0) {
+         mesa_logw("TU_PACE queue=%u previous fence wait enabled (16 ms)",
+                   queue->msm_queue_id);
+      } else {
+         /* A dependency may require another submit under submit_mutex.
+          * Bound this pacing hint and preserve normal kernel synchronization.
+          */
+         (void) kgsl_queue_wait_fence(queue, previous, 16000000ULL);
+      }
+   }
+
    if (submit->bind_cmds.size != 0)
       kgsl_bind_finalize(submit);
 
