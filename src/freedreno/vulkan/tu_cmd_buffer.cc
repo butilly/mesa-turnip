@@ -549,6 +549,11 @@ tu_emit_cache_flush(struct tu_cmd_buffer *cmd_buffer)
    struct tu_cache_state *cache = &cmd_buffer->state.cache;
    BITMASK_ENUM(tu_cmd_flush_bits) flushes = cache->flush_bits;
 
+   if (flushes && unlikely(cmd_buffer->device->instance->drirc.debug.sync_cache_flushes))
+      cache->flush_bits |= TU_CMD_FLAG_WAIT_MEM_WRITES |
+                           TU_CMD_FLAG_WAIT_FOR_IDLE |
+                           TU_CMD_FLAG_WAIT_FOR_ME;
+
    tu6_emit_flushes<CHIP>(cmd_buffer, cs, cache);
 
    if ((flushes & TU_CMD_FLAG_WAIT_FOR_BR) && CHIP >= A7XX &&
