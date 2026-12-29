@@ -50,6 +50,10 @@ def declare_options():
           "Disable UBWC for private color and depth/stencil attachments",
           c_name="disable_attachment_ubwc"),
 
+        B("tu_disable_lrz", False,
+          "Disable low-resolution depth rejection",
+          c_name="disable_lrz"),
+
         B("tu_wait_before_tile_store", False,
           "Drain tile draws before switching to the final GMEM resolve",
           c_name="wait_before_tile_store"),

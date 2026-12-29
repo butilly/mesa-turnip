@@ -376,7 +376,7 @@ tu_lrz_begin_resumed_renderpass(struct tu_cmd_buffer *cmd)
     /* Track LRZ valid state */
    memset(&cmd->state.lrz, 0, sizeof(cmd->state.lrz));
 
-   if (TU_DEBUG(NOLRZ)) {
+   if (!cmd->device->use_lrz || TU_DEBUG(NOLRZ)) {
       cmd->state.dirty |= TU_CMD_DIRTY_LRZ;
       return;
    }

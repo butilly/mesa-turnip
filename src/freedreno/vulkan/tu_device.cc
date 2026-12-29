@@ -3237,7 +3237,10 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
       physical_device->info->props.has_z24uint_s8uint &&
       (!border_color_without_format ||
        !physical_device->instance->drirc.misc.enable_d24s8_border_color_workaround);
-   device->use_lrz = !TU_DEBUG_START(NOLRZ);
+   device->use_lrz = !TU_DEBUG_START(NOLRZ) &&
+                     !physical_device->instance->drirc.misc.disable_lrz;
+   if (physical_device->instance->drirc.misc.disable_lrz)
+      mesa_logw("TU_LRZ low-resolution depth rejection disabled");
    if (physical_device->instance->drirc.misc.disable_attachment_ubwc)
       mesa_logw("TU_UBWC private attachment compression disabled");
    if (physical_device->instance->drirc.misc.wait_before_tile_store)
