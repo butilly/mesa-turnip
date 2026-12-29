@@ -56,11 +56,25 @@ kgsl_submitqueue_new(struct tu_device *dev, struct tu_queue *queue)
               KGSL_CONTEXT_PREAMBLE,
    };
 
+   const bool trace = dev->instance->drirc.misc.trace_kgsl_reset;
+   const unsigned flags = req.flags;
+   if (trace)
+      req.flags |= KGSL_CONTEXT_FAULT_INFO;
+
    int ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   if (ret && trace) {
+      /* Older KGSL kernels may reject the optional context flag. */
+      req = {};
+      req.flags = flags;
+      ret = safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_DRAWCTXT_CREATE, &req);
+   }
    if (ret)
       return ret;
 
    queue->msm_queue_id = req.drawctxt_id;
+   if (trace)
+      mesa_logw("TU_PROGRESS queue=%u markers enabled fault_flag=%u",
+                req.drawctxt_id, (unsigned) !!(req.flags & KGSL_CONTEXT_FAULT_INFO));
 
    return 0;
 }
@@ -1525,19 +1539,6 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
    VkResult result = VK_SUCCESS;
 
-   if (submit->commands.size && !submit->bind_cmds.size &&
-       queue->device->instance->drirc.misc.pace_kgsl_submits) {
-      const int previous = p_atomic_read(&queue->fence);
-      if (previous < 0) {
-         mesa_logw("TU_PACE queue=%u previous fence wait enabled (16 ms)",
-                   queue->msm_queue_id);
-      } else {
-         /* A dependency may require another submit under submit_mutex.
-          * Bound this pacing hint and preserve normal kernel synchronization.
-          */
-         (void) kgsl_queue_wait_fence(queue, previous, 16000000ULL);
-      }
-   }
 
    if (submit->bind_cmds.size != 0)
       kgsl_bind_finalize(submit);
@@ -1797,6 +1798,42 @@ kgsl_device_get_suspend_count(struct tu_device *dev, uint64_t *suspend_count)
    return 0;
 }
 
+static void
+kgsl_report_reset(struct tu_queue *queue)
+{
+   struct tu_device *dev = queue->device;
+   const uint32_t id = queue->msm_queue_id;
+   const uint32_t pos = dev->global_bo_map ? dev->global_bo_map->kgsl_progress : 0;
+   static const char *const stages[] = {
+      "none", "tile_setup", "tile_draw_store", "tile_end", "sysmem",
+      "compute", "after_compute", "after_render",
+   };
+   const unsigned stage = pos >> 24;
+   mesa_loge("TU_PROGRESS reset_queue=%u device_stage=%s pass=%u dispatch=%u",
+             id, stage < ARRAY_SIZE(stages) ? stages[stage] : "unknown",
+             (pos >> 12) & 0xfff, pos & 0xfff);
+
+   /* Query only counts and types. No memory addresses are needed. */
+   struct kgsl_fault_report report = {};
+   report.context_id = id;
+   struct kgsl_fault faults[KGSL_FAULT_TYPE_MAX] = {};
+   if (safe_ioctl(dev->fd, IOCTL_KGSL_GET_FAULT_REPORT, &report)) {
+      mesa_loge("TU_PROGRESS queue=%u fault_query_errno=%d", id, errno);
+   } else if (!report.faultnents || report.faultnents > ARRAY_SIZE(faults)) {
+      mesa_loge("TU_PROGRESS queue=%u fault_types=%u", id, report.faultnents);
+   } else {
+      report.faultlist = (uintptr_t) faults;
+      report.faultsize = sizeof(faults[0]);
+      if (safe_ioctl(dev->fd, IOCTL_KGSL_GET_FAULT_REPORT, &report)) {
+         mesa_loge("TU_PROGRESS queue=%u fault_list_errno=%d", id, errno);
+      } else {
+         for (unsigned i = 0; i < MIN2(report.faultnents, ARRAY_SIZE(faults)); i++)
+            mesa_loge("TU_PROGRESS queue=%u fault_type=%u count=%u", id,
+                      faults[i].type, faults[i].count);
+      }
+   }
+}
+
 static VkResult
 kgsl_device_check_status(struct tu_device *device)
 {
@@ -1823,6 +1860,8 @@ kgsl_device_check_status(struct tu_device *device)
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
             kgsl_log_loss(&device->queues[i][q], "gpu_reset", 0, 0, value);
+            if (device->instance->drirc.misc.trace_kgsl_reset)
+               kgsl_report_reset(&device->queues[i][q]);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
