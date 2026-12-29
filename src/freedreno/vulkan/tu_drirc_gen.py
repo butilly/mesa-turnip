@@ -22,6 +22,9 @@ def declare_options():
     EV = drirc_gen.DrircEnumValue
 
     debug_options = [
+        B("tu_sync_cache_flushes", False,
+          "Wait for GPU writes and idle at cache flushes outside render passes",
+          c_name="sync_cache_flushes"),
         B("tu_dont_care_as_load", False,
           "Treat VK_ATTACHMENT_LOAD_OP_DONT_CARE as LOAD_OP_LOAD, workaround on tiler GPUs for games that confuse these two load ops",
           c_name="dont_care_as_load")
