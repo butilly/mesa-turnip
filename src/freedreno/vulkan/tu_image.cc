@@ -693,6 +693,15 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
       ubwc_enabled = false;
    }
 
+   /* Keep external layouts and explicit modifiers intact. Apply this before
+    * layout calculation for both memory queries and image creation.
+    */
+   if (device->instance->drirc.misc.disable_attachment_ubwc &&
+       modifier == DRM_FORMAT_MOD_INVALID && !image->vk.external_handle_types &&
+       (pCreateInfo->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                              VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)))
+      ubwc_enabled = false;
+
    if (TU_DEBUG(NOUBWC)) {
       ubwc_enabled = false;
    }

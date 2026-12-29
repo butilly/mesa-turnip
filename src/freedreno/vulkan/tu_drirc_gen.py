@@ -46,6 +46,14 @@ def declare_options():
           "Disable conservative LRZ",
           c_name="disable_conservative_lrz"),
 
+        B("tu_disable_attachment_ubwc", False,
+          "Disable UBWC for private color and depth/stencil attachments",
+          c_name="disable_attachment_ubwc"),
+
+        B("tu_trace_kgsl_reset", False,
+          "Record GPU progress for KGSL reset diagnostics",
+          c_name="trace_kgsl_reset"),
+
         B("tu_dont_reserve_descriptor_set", False,
           "Don't internally reserve one of the HW descriptor sets for descriptor set dynamic offset support, this frees up an extra descriptor set at the cost of that feature",
           c_name="dont_reserve_descriptor_set"),
