@@ -3097,6 +3097,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
 
    global = (struct tu6_global *)device->global_bo->map;
    device->global_bo_map = global;
+   global->kgsl_progress = 0;
    tu_init_clear_blit_shaders(device);
 
    if (device->vk.enabled_features.accelerationStructure &&

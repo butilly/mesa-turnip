@@ -263,7 +263,7 @@ struct tu6_global
 
    /* Written from GPU */
    volatile uint32_t breadcrumb_gpu_sync_seqno;
-   uint32_t _pad3;
+   volatile uint32_t kgsl_progress;
    /* Written from CPU, acknowledges value written from GPU */
    volatile uint32_t breadcrumb_cpu_sync_seqno;
    uint32_t _pad4;

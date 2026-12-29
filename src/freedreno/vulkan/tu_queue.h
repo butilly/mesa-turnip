@@ -36,6 +36,8 @@ struct tu_queue
    unsigned render_pass_idx;
 
    int fence;           /* timestamp/fence of the last queue submission */
+   /* Diagnostic snapshot for asynchronous KGSL reset reports. */
+   uint64_t last_submit_info; /* high: submit number, low: Vulkan CB count */
 };
 VK_DEFINE_HANDLE_CASTS(tu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
 
