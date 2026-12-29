@@ -50,6 +50,10 @@ def declare_options():
           "Disable UBWC for private color and depth/stencil attachments",
           c_name="disable_attachment_ubwc"),
 
+        B("tu_wait_before_tile_store", False,
+          "Drain tile draws before switching to the final GMEM resolve",
+          c_name="wait_before_tile_store"),
+
         B("tu_trace_kgsl_reset", False,
           "Record GPU progress for KGSL reset diagnostics",
           c_name="trace_kgsl_reset"),

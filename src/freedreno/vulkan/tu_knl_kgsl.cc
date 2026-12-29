@@ -1806,7 +1806,7 @@ kgsl_report_reset(struct tu_queue *queue)
    const uint32_t pos = dev->global_bo_map ? dev->global_bo_map->kgsl_progress : 0;
    static const char *const stages[] = {
       "none", "tile_setup", "tile_draw_store", "tile_end", "sysmem",
-      "compute", "after_compute", "after_render",
+      "compute", "after_compute", "after_render", "tile_store",
    };
    const unsigned stage = pos >> 24;
    mesa_loge("TU_PROGRESS reset_queue=%u device_stage=%s pass=%u dispatch=%u",

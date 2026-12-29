@@ -3837,12 +3837,20 @@ tu6_render_tile(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
       tu_cs_emit(cs, 0x0);
    }
 
+   /* Drain draws before the store IB switches to RM6_BIN_RESOLVE. */
+   if (cmd->device->instance->drirc.misc.wait_before_tile_store) {
+      tu_cs_emit_wfi(cs);
+      tu_record_progress(cmd, 8); /* final tile store */
+   }
+
    tu_cs_emit_call(cs, &cmd->tile_store_cs);
 
    tu_clone_trace_range<CHIP>(cmd, cs, &cmd->trace, cmd->trace_renderpass_start, u_trace_end_iterator(&cmd->rp_trace));
    tu_cs_emit_wfi(cs);
 
    tu_set_render_mode<CHIP>(cs, {RM6_BIN_RENDER_END});
+   if (cmd->device->instance->drirc.misc.wait_before_tile_store)
+      tu_record_progress(cmd, 2); /* back to tile selection and draws */
 
    tu_cs_sanity_check(cs);
 

@@ -3240,6 +3240,8 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
    device->use_lrz = !TU_DEBUG_START(NOLRZ);
    if (physical_device->instance->drirc.misc.disable_attachment_ubwc)
       mesa_logw("TU_UBWC private attachment compression disabled");
+   if (physical_device->instance->drirc.misc.wait_before_tile_store)
+      mesa_logw("TU_TILE pre-store idle wait enabled");
 
    tu_gpu_tracepoint_config_variable();
 
