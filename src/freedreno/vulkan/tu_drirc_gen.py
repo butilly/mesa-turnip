@@ -54,6 +54,10 @@ def declare_options():
           "Disable low-resolution depth rejection",
           c_name="disable_lrz"),
 
+        B("tu_skip_optional_binning", False,
+          "Skip hardware binning when tile draws can run without visibility streams",
+          c_name="skip_optional_binning"),
+
         B("tu_wait_before_tile_store", False,
           "Drain tile draws before switching to the final GMEM resolve",
           c_name="wait_before_tile_store"),

@@ -1423,6 +1423,14 @@ use_hw_binning(struct tu_cmd_buffer *cmd)
       return true;
    }
 
+   /* Keep the mandatory single-pass counting paths above and leave the
+    * sysmem and tile layout heuristics unchanged. */
+   if (vsc->binning_possible && vsc->binning_useful &&
+       cmd->device->instance->drirc.misc.skip_optional_binning) {
+      mesa_logw_once("TU_BIN skipping optional hardware binning for tile draws");
+      return false;
+   }
+
    return vsc->binning_possible && vsc->binning_useful;
 }
 
