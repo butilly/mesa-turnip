@@ -389,12 +389,15 @@ queue_submit_sparse(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
       }
    }
 
+   queue->diag_cmd_count = 0;
    VkResult result =
       tu_queue_submit(queue, submit, vk_submit->waits, vk_submit->wait_count,
                       vk_submit->signals, vk_submit->signal_count,
                       NULL);
 
    if (result != VK_SUCCESS) {
+      mesa_loge("TU_LOSS sparse queue=%u submit=%u cbs=0 result=%d",
+                queue->msm_queue_id, device->submit_count, (int)result);
       pthread_mutex_unlock(&device->submit_mutex);
       goto out;
    }
@@ -553,12 +556,16 @@ queue_submit(struct vk_queue *_queue, struct vk_queue_submit *vk_submit)
    }
 #endif
 
+   queue->diag_cmd_count = vk_submit->command_buffer_count;
    result =
       tu_queue_submit(queue, submit, vk_submit->waits, vk_submit->wait_count,
                       vk_submit->signals, vk_submit->signal_count,
                       u_trace_submission_data);
 
    if (result != VK_SUCCESS) {
+      mesa_loge("TU_LOSS queue=%u submit=%u cbs=%u result=%d",
+                queue->msm_queue_id, device->submit_count,
+                queue->diag_cmd_count, (int)result);
       pthread_mutex_unlock(&device->submit_mutex);
       goto out;
    }
@@ -627,6 +634,7 @@ tu_queue_init(struct tu_device *device,
    queue->device = device;
    queue->type = type;
    queue->fence = -1;
+   queue->diag_last_kgsl = UINT64_MAX;
    queue->priority = -1;
    queue->msm_queue_id = 0;
 

@@ -36,6 +36,8 @@ struct tu_queue
    unsigned render_pass_idx;
 
    int fence;           /* timestamp/fence of the last queue submission */
+   uint32_t diag_cmd_count; /* protected by submit_mutex */
+   uint64_t diag_last_kgsl; /* atomic: last accepted submit ID and CB count */
 };
 VK_DEFINE_HANDLE_CASTS(tu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
 
