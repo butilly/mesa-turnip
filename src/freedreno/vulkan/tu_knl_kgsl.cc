@@ -1602,6 +1602,13 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret) {
+         const int err = errno;
+         mesa_loge("TU_LOSS GPU_COMMAND queue=%u submit=%u cbs=%u ibs=%u errno=%d",
+                   queue->msm_queue_id, queue->device->submit_count,
+                   queue->diag_cmd_count, req.numcmds, err);
+         errno = err;
+      }
 
       timestamp = req.timestamp;
    } else {
@@ -1635,6 +1642,10 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            const int err = errno;
+            mesa_loge("TU_LOSS GPU_AUX_COMMAND queue=%u submit=%u cbs=0 bind=%u errno=%d",
+                      queue->msm_queue_id, queue->device->submit_count, i, err);
+            errno = err;
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1693,6 +1704,11 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
       goto fail_submit;
    }
 
+   /* Status checks can race submits. Keep the ID and count together and
+    * exclude sync-only submissions which never reach the kernel.
+    */
+   p_atomic_set(&queue->diag_last_kgsl,
+                ((uint64_t)queue->device->submit_count << 32) | queue->diag_cmd_count);
    p_atomic_set(&queue->fence, timestamp);
 
    for (uint32_t i = 0; i < signal_count; i++) {
@@ -1769,6 +1785,16 @@ kgsl_device_check_status(struct tu_device *device)
          uint32_t value = device->queues[i][q].msm_queue_id;
          VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                        &value, sizeof(value));
+         if (status != VK_SUCCESS || value != KGSL_CTX_STAT_NO_ERROR) {
+            const int err = status == VK_SUCCESS ? 0 : errno;
+            struct tu_queue *queue = &device->queues[i][q];
+            const uint64_t last = p_atomic_read(&queue->diag_last_kgsl);
+            mesa_loge("TU_LOSS RESET_STAT queue=%u family=%u index=%u reset=%d errno=%d "
+                      "last_submit=%u cbs=%u fence=%d",
+                      queue->msm_queue_id, i, q, status == VK_SUCCESS ? (int)value : -1,
+                      err, (uint32_t)(last >> 32), (uint32_t)last,
+                      p_atomic_read(&queue->fence));
+         }
          if (status != VK_SUCCESS)
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");
 
