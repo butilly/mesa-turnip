@@ -308,6 +308,21 @@ tu_emit_vsc(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
    }
 }
 
+/* A command processor position, not a completion fence. Keep the last
+ * stage and the low 12 bits of each per-command-buffer ordinal. */
+static void
+tu_record_progress(struct tu_cmd_buffer *cmd, uint32_t stage)
+{
+   if (!cmd->device->instance->drirc.misc.trace_kgsl_reset)
+      return;
+
+   struct tu_cs *cs = &cmd->cs;
+   tu_cs_emit_pkt7(cs, CP_MEM_WRITE, 3);
+   tu_cs_emit_qw(cs, global_iova(cmd, kgsl_progress));
+   tu_cs_emit(cs, (stage << 24) | ((cmd->state.total_renderpasses & 0xfff) << 12) |
+                  (cmd->state.total_dispatches & 0xfff));
+}
+
 struct tu_set_render_mode {
    enum a6xx_marker mode;
    bool uses_gmem;
@@ -1406,6 +1421,14 @@ use_hw_binning(struct tu_cmd_buffer *cmd)
        cmd->state.prim_generated_query_running_before_rp) {
       assert(vsc->binning_possible);
       return true;
+   }
+
+   /* Keep the mandatory single-pass counting paths above and leave the
+    * sysmem and tile layout heuristics unchanged. */
+   if (vsc->binning_possible && vsc->binning_useful &&
+       cmd->device->instance->drirc.misc.skip_optional_binning) {
+      mesa_logw_once("TU_BIN skipping optional hardware binning for tile draws");
+      return false;
    }
 
    return vsc->binning_possible && vsc->binning_useful;
@@ -3822,12 +3845,20 @@ tu6_render_tile(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
       tu_cs_emit(cs, 0x0);
    }
 
+   /* Drain draws before the store IB switches to RM6_BIN_RESOLVE. */
+   if (cmd->device->instance->drirc.misc.wait_before_tile_store) {
+      tu_cs_emit_wfi(cs);
+      tu_record_progress(cmd, 8); /* final tile store */
+   }
+
    tu_cs_emit_call(cs, &cmd->tile_store_cs);
 
    tu_clone_trace_range<CHIP>(cmd, cs, &cmd->trace, cmd->trace_renderpass_start, u_trace_end_iterator(&cmd->rp_trace));
    tu_cs_emit_wfi(cs);
 
    tu_set_render_mode<CHIP>(cs, {RM6_BIN_RENDER_END});
+   if (cmd->device->instance->drirc.misc.wait_before_tile_store)
+      tu_record_progress(cmd, 2); /* back to tile selection and draws */
 
    tu_cs_sanity_check(cs);
 
@@ -4037,7 +4068,9 @@ tu_cmd_render_tiles(struct tu_cmd_buffer *cmd,
    tu6_emit_tile_store_cs<CHIP>(cmd, &cmd->tile_store_cs);
    tu_cs_end(&cmd->tile_store_cs);
 
+   tu_record_progress(cmd, 1); /* tile setup and binning */
    tu6_tile_render_begin<CHIP>(cmd, &cmd->cs, rp_ctx, fdm_offsets);
+   tu_record_progress(cmd, 2); /* tile draws and stores */
 
 #ifdef HAVE_PERFETTO
    const unsigned views = tu_fdm_num_layers(cmd);
@@ -4105,6 +4138,7 @@ tu_cmd_render_tiles(struct tu_cmd_buffer *cmd,
       }
    }
 
+   tu_record_progress(cmd, 3); /* tile teardown */
    tu6_tile_render_end<CHIP>(cmd, &cmd->cs, rp_ctx);
 
    /* Outside of renderpasses we assume all draw states are disabled. We do
@@ -4154,6 +4188,7 @@ tu_cmd_render_sysmem(struct tu_cmd_buffer *cmd,
 
    tu_trace_start_render_pass(cmd);
 
+   tu_record_progress(cmd, 4); /* sysmem */
    tu6_sysmem_render_begin<CHIP>(cmd, &cmd->cs, rp_ctx);
 
    trace_start_draw_ib_sysmem(&cmd->trace, &cmd->cs, cmd);
@@ -4188,6 +4223,7 @@ tu_cmd_render(struct tu_cmd_buffer *cmd_buffer,
       tu_cmd_render_sysmem<CHIP>(cmd_buffer, rp_ctx);
    else
       tu_cmd_render_tiles<CHIP>(cmd_buffer, rp_ctx, fdm_offsets);
+   tu_record_progress(cmd_buffer, 7); /* after render pass */
 }
 
 static void tu_reset_render_pass(struct tu_cmd_buffer *cmd_buffer)
@@ -9777,6 +9813,8 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
    struct tu_cs *cs = &cmd->cs;
    struct tu_shader *shader = cmd->state.shaders[MESA_SHADER_COMPUTE];
 
+   tu_record_progress(cmd, 5); /* compute */
+
    bool emit_instrlen_workaround =
       shader->variant->instrlen >
       cmd->device->physical_device->info->props.instr_cache_size;
@@ -10031,6 +10069,7 @@ tu_dispatch(struct tu_cmd_buffer *cmd,
    }
 
    cmd->state.total_dispatches++;
+   tu_record_progress(cmd, 6); /* after dispatch */
 }
 
 template <chip CHIP>
