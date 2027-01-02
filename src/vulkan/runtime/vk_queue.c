@@ -24,6 +24,7 @@
 #include "vk_queue.h"
 
 #include "util/perf/cpu_trace.h"
+#include "util/log.h"
 #include "util/u_debug.h"
 #include <inttypes.h>
 
@@ -132,6 +133,8 @@ _vk_queue_set_lost(struct vk_queue *queue,
    va_end(ap);
 
    p_atomic_inc(&queue->base.device->_lost.lost);
+   mesa_loge("TU_LOSS queue=%u:%u %s:%d %s", queue->queue_family_index,
+             queue->index_in_family, file, line, queue->_lost.error_msg);
 
    if (debug_get_bool_option("MESA_VK_ABORT_ON_DEVICE_LOSS", false)) {
       _vk_device_report_lost(queue->base.device);
