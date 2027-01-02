@@ -35,6 +35,17 @@
 #define KGSL_ION_SYSTEM_HEAP_MASK (1u << 25)
 
 
+static void
+kgsl_log_loss(struct tu_queue *queue, const char *op, int err, uint32_t reset)
+{
+   const int saved = errno;
+   const uint64_t attempt = p_atomic_read(&queue->diag_submit);
+   mesa_loge("TU_LOSS op=%s queue=%u submit=%u cbs=%u errno=%d reset=%u fence=%d",
+             op, queue->msm_queue_id, (uint32_t)(attempt >> 32),
+             (uint32_t)attempt, err, reset, p_atomic_read(&queue->fence));
+   errno = saved;
+}
+
 static int
 safe_ioctl(int fd, unsigned long request, void *arg)
 {
@@ -1602,6 +1613,8 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
 
       ret = safe_ioctl(queue->device->physical_device->local_fd,
                        IOCTL_KGSL_GPU_COMMAND, &req);
+      if (ret)
+         kgsl_log_loss(queue, "GPU_COMMAND", errno, 0);
 
       timestamp = req.timestamp;
    } else {
@@ -1635,6 +1648,7 @@ kgsl_queue_submit(struct tu_queue *queue, void *_submit,
                           IOCTL_KGSL_GPU_AUX_COMMAND, &req);
 
          if (ret) {
+            kgsl_log_loss(queue, "GPU_AUX_COMMAND", errno, 0);
             result = vk_device_set_lost(&queue->device->vk,
                                         "bind submit failed: %s\n",
                                         strerror(errno));
@@ -1769,11 +1783,14 @@ kgsl_device_check_status(struct tu_device *device)
          uint32_t value = device->queues[i][q].msm_queue_id;
          VkResult status = get_kgsl_prop(device->fd, KGSL_PROP_GPU_RESET_STAT,
                                        &value, sizeof(value));
-         if (status != VK_SUCCESS)
+         if (status != VK_SUCCESS) {
+            kgsl_log_loss(&device->queues[i][q], "RESET_QUERY", errno, 0);
             return vk_device_set_lost(&device->vk, "Failed to get GPU reset status");
+         }
 
          if (value != KGSL_CTX_STAT_NO_ERROR &&
             value != KGSL_CTX_STAT_INNOCENT_CONTEXT_RESET_EXT) {
+            kgsl_log_loss(&device->queues[i][q], "GPU_RESET", 0, value);
             return vk_device_set_lost(&device->vk, "GPU faulted or hung");
          }
       }
