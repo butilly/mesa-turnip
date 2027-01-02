@@ -153,6 +153,7 @@ static int parse_reg(const char *str)
 "@pvtmem"                         return TOKEN(T_A_PVTMEM);
 "@localmem"                       return TOKEN(T_A_LOCALMEM);
 "@constlen"                       return TOKEN(T_A_CONSTLEN);
+"@wavesize"                       return TOKEN(T_A_WAVESIZE);
 "@earlypreamble"                  return TOKEN(T_A_EARLYPREAMBLE);
 "@fullnopstart"                   return TOKEN(T_A_FULLNOPSTART);
 "@fullnopend"                     return TOKEN(T_A_FULLNOPEND);
@@ -162,6 +163,11 @@ static int parse_reg(const char *str)
 "(ss)"                            return TOKEN(T_SS);
 "(absneg)"                        return TOKEN(T_ABSNEG);
 "(neg)"                           return TOKEN(T_NEG);
+"(high)"                          return TOKEN(T_HI);
+"(low)"                           return TOKEN(T_LO);
+"(signed)"                        return TOKEN(T_SIGNED);
+"(unsigned)"                      return TOKEN(T_UNSIGNED);
+"(not)"                           return TOKEN(T_NOT);
 "(abs)"                           return TOKEN(T_ABS);
 "(r)"                             return TOKEN(T_R);
 "(last)"                          return TOKEN(T_LAST);
@@ -287,6 +293,9 @@ static int parse_reg(const char *str)
 "setrm"                           return TOKEN(T_OP_SETRM);
 "cbits.b"                         return TOKEN(T_OP_CBITS_B);
 "shb"                             return TOKEN(T_OP_SHB);
+"addh.u32"                        return TOKEN(T_OP_ADDH_U32);
+"cat.u32"                         return TOKEN(T_OP_CAT_U32);
+"cat.u16"                         return TOKEN(T_OP_CAT_U32);
 "msad"                            return TOKEN(T_OP_MSAD);
 
                                   /* category 3: */
@@ -315,6 +324,8 @@ static int parse_reg(const char *str)
 "dp4acc"                          return TOKEN(T_OP_DP4ACC);
 "wmm"                             return TOKEN(T_OP_WMM);
 "wmm.accu"                        return TOKEN(T_OP_WMM_ACCU);
+"mad32.u16"                       return TOKEN(T_OP_MAD32_U16);
+"mad32.bf16"                      return TOKEN(T_OP_MAD32_BF16);
 
                                   /* category 4: */
 "rcp"                             return TOKEN(T_OP_RCP);
@@ -477,11 +488,6 @@ static int parse_reg(const char *str)
 
 "untyped"                         return TOKEN(T_UNTYPED);
 "typed"                           return TOKEN(T_TYPED);
-
-"unsigned"                        return TOKEN(T_UNSIGNED);
-"mixed"                           return TOKEN(T_MIXED);
-"low"                             return TOKEN(T_LOW);
-"high"                            return TOKEN(T_HIGH);
 
 "1d"                              return TOKEN(T_1D);
 "2d"                              return TOKEN(T_2D);

@@ -115,12 +115,6 @@ program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float16,
 program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float2,Fail
 program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float4,Fail
 program@execute@builtin@builtin-float-nextafter-1.0.generated@nextafter float8,Fail
-program@execute@builtin@builtin-float-sign-1.0.generated,Fail
-program@execute@builtin@builtin-float-sign-1.0.generated@sign float1,Fail
-program@execute@builtin@builtin-float-sign-1.0.generated@sign float16,Fail
-program@execute@builtin@builtin-float-sign-1.0.generated@sign float2,Fail
-program@execute@builtin@builtin-float-sign-1.0.generated@sign float4,Fail
-program@execute@builtin@builtin-float-sign-1.0.generated@sign float8,Fail
 program@execute@builtin@builtin-int-mad_sat-1.0.generated,Crash
 program@execute@builtin@builtin-int-mad_sat-1.0.generated@mad_sat int1,Fail
 program@execute@builtin@builtin-int-mad_sat-1.0.generated@mad_sat int16,Fail
@@ -667,3 +661,8 @@ dEQP-GLES2.functional.texture.specification.basic_teximage2d.a16f_cube,Fail
 program@execute@builtin@builtin-short-hadd-1.0.generated,Crash
 program@execute@builtin@builtin-short-rhadd-1.0.generated,Crash
 
+# piglit creates buffers with CL_MEM_KERNEL_READ_AND_WRITE, which is only
+# valid for clGetSupportedImageFormats. Remove these once piglit is uprev'ed
+# with https://gitlab.freedesktop.org/mesa/piglit/-/merge_requests/1338
+api@clcreatebuffer,Fail
+api@clenqueuereadbuffer and clenqueuewritebuffer,Fail

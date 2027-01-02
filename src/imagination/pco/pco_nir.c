@@ -12,9 +12,11 @@
 
 #include "nir/nir_builder.h"
 #include "nir/nir_lower_blend.h"
+#include "nir/nir_xfb_info.h"
 #include "pco.h"
 #include "pco_internal.h"
 #include "pvr_limits.h"
+#include "util/os_time.h"
 
 #include <stdio.h>
 
@@ -39,6 +41,7 @@ static const struct spirv_to_nir_options spirv_options = {
 /** NIR options. */
 static const nir_shader_compiler_options nir_options = {
    .discard_is_demote = true,
+   .has_imad32 = true,
    .float_mul_add32 = nir_float_muladd_support_has_ffma |
                       nir_float_muladd_support_fuse,
 
@@ -249,7 +252,12 @@ static bool gather_fs_data_pass(struct nir_builder *b,
    }
 
    case nir_intrinsic_load_blend_const_color_rgba:
-      data->fs.blend_consts_needed |= PIPE_MASK_RGBA;
+   case nir_intrinsic_load_blend_const_color_r_float:
+   case nir_intrinsic_load_blend_const_color_g_float:
+   case nir_intrinsic_load_blend_const_color_b_float:
+   case nir_intrinsic_load_blend_const_color_a_float:
+      data->fs.blend_consts_needed |=
+         pco_nir_blend_load_to_mask(intr->intrinsic);
       break;
 
    case nir_intrinsic_load_front_face_op_pco:
@@ -291,6 +299,20 @@ static void gather_fs_data(nir_shader *nir, pco_data *data)
    data->fs.uses.sample_shading |= data->fs.uses.sample_locations;
 }
 
+static void gather_vs_xfb_data(nir_shader *nir, pco_vs_data *vs_data)
+{
+   if (nir->info.internal)
+      return;
+
+   nir_gather_xfb_info_from_intrinsics(nir);
+   if (!nir->xfb_info)
+      return;
+
+   unsigned xfb_info_size = nir_xfb_info_size(nir->xfb_info->output_count);
+   vs_data->xfb_info = rzalloc_size(NULL, xfb_info_size);
+   memcpy(vs_data->xfb_info, nir->xfb_info, xfb_info_size);
+}
+
 /**
  * \brief Gathers vertex shader data.
  *
@@ -300,6 +322,7 @@ static void gather_fs_data(nir_shader *nir, pco_data *data)
 static void gather_vs_data(nir_shader *nir, pco_data *data)
 {
    pco_vs_data *vs_data = &data->vs;
+   gather_vs_xfb_data(nir, vs_data);
 
    vs_data->clip_count = nir->info.clip_distance_array_size;
    vs_data->cull_count = nir->info.cull_distance_array_size;
@@ -429,6 +452,7 @@ static inline bool is_inline_ubo(unsigned desc_set,
                                  unsigned binding,
                                  const pco_common_data *common)
 {
+   assert(desc_set < ARRAY_SIZE(common->desc_sets));
    const pco_descriptor_set_data *desc_set_data = &common->desc_sets[desc_set];
    assert(desc_set_data->bindings && binding < desc_set_data->binding_count);
 
@@ -498,13 +522,7 @@ static void pco_nir_opt(pco_ctx *ctx, nir_shader *nir, pco_data *data, bool alge
 
       NIR_PASS(progress, nir, nir_shrink_vec_array_vars, nir_var_function_temp);
       NIR_PASS(progress, nir, nir_opt_deref);
-
-      bool progress_opt_memcpy = false;
-      NIR_PASS(progress_opt_memcpy, nir, nir_opt_memcpy);
-      progress |= progress_opt_memcpy;
-
-      if (progress_opt_memcpy)
-         NIR_PASS(progress, nir, nir_split_var_copies);
+      NIR_PASS(progress, nir, nir_opt_memcpy);
 
       NIR_PASS(progress, nir, nir_lower_vars_to_ssa);
 
@@ -577,6 +595,8 @@ static bool check_mem_writes(nir_builder *b,
  */
 void pco_preprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
 {
+   const int64_t start_time = os_time_get();
+
    bool internal = nir->info.internal;
 
    if (nir->info.stage == MESA_SHADER_FRAGMENT)
@@ -641,7 +661,6 @@ void pco_preprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
             nir_var_shader_out | nir_var_shader_in);
 
    NIR_PASS(_, nir, nir_lower_global_vars_to_local);
-   NIR_PASS(_, nir, nir_split_var_copies);
    NIR_PASS(_, nir, nir_lower_var_copies);
    NIR_PASS(_, nir, nir_split_per_member_structs);
    NIR_PASS(_,
@@ -653,8 +672,6 @@ void pco_preprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
             nir_split_array_vars,
             nir_var_function_temp | nir_var_shader_temp);
 
-   pco_nir_opt(ctx, nir, data, true);
-
    NIR_PASS(_,
             nir,
             nir_lower_indirect_derefs_to_if_else_trees,
@@ -662,6 +679,20 @@ void pco_preprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
             UINT32_MAX);
 
    NIR_PASS(_, nir, nir_lower_vars_to_ssa);
+
+   NIR_PASS(_, nir, nir_opt_find_array_copies);
+   NIR_PASS(_, nir, nir_opt_copy_prop_vars);
+   NIR_PASS(_, nir, nir_opt_dead_write_vars);
+
+   const struct nir_lower_var_copies_options var_copies_options = {
+      .loop_array_copy_modes = nir_var_all,
+      .early_lowering = true
+   };
+   NIR_PASS(_, nir, nir_lower_var_copies_with_options, &var_copies_options);
+   NIR_PASS(_, nir, nir_opt_deref);
+   NIR_PASS(_, nir, nir_opt_dce);
+
+   pco_nir_opt(ctx, nir, data, true);
 
    if (!internal) {
       /* TODO: test with different size_threshold values. */
@@ -713,6 +744,9 @@ void pco_preprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
 
    pco_nir_opt(ctx, nir, data, true);
 
+   data->common.compile_times[PCO_PROF_TIME_PREPROCESS_NIR] =
+      os_time_get() - start_time;
+
    if (pco_should_print_nir(nir)) {
       puts("after pco_preprocess_nir:");
       nir_print_shader(nir, stdout);
@@ -739,6 +773,8 @@ void pco_link_nir(pco_ctx *ctx,
                   pco_data *producer_data,
                   pco_data *consumer_data)
 {
+   const int64_t start_time = os_time_get();
+
    pco_nir_link_multiview(producer, consumer, consumer_data);
    pco_nir_link_clip_cull_vars(producer, consumer);
 
@@ -788,6 +824,13 @@ void pco_link_nir(pco_ctx *ctx,
    NIR_PASS(_, producer, nir_opt_combine_stores, nir_var_shader_out);
    NIR_PASS(_, consumer, nir_opt_vectorize_io_vars, nir_var_shader_in);
 
+   const int64_t elapsed_time = os_time_get() - start_time;
+   /* Add on the elapsed time, as one shader stage can end up being both a
+    * consumer and a producer.
+    */
+   producer_data->common.compile_times[PCO_PROF_TIME_LINK_NIR] += elapsed_time;
+   consumer_data->common.compile_times[PCO_PROF_TIME_LINK_NIR] += elapsed_time;
+
    if (pco_should_print_nir(producer)) {
       puts("producer after pco_link_nir:");
       nir_print_shader(producer, stdout);
@@ -806,9 +849,17 @@ void pco_link_nir(pco_ctx *ctx,
  * \param[in] ctx PCO compiler context.
  * \param[in,out] producer NIR producer shader.
  * \param[in,out] consumer NIR consumer shader.
+ * \param[in,out] producer_data Producer shader data.
+ * \param[in,out] consumer_data Consumer shader data.
  */
-void pco_rev_link_nir(pco_ctx *ctx, nir_shader *producer, nir_shader *consumer)
+void pco_rev_link_nir(pco_ctx *ctx,
+                      nir_shader *producer,
+                      nir_shader *consumer,
+                      pco_data *producer_data,
+                      pco_data *consumer_data)
 {
+   const int64_t start_time = os_time_get();
+
    /* Propagate back/adjust the interpolation qualifiers. */
    nir_foreach_shader_in_variable (in_var, consumer) {
       if (in_var->data.location == VARYING_SLOT_POS ||
@@ -826,6 +877,15 @@ void pco_rev_link_nir(pco_ctx *ctx, nir_shader *producer, nir_shader *consumer)
          break;
       }
    }
+
+   const int64_t elapsed_time = os_time_get() - start_time;
+   /* Add on the elapsed time, as one shader stage can end up being both a
+    * producer and a consumer.
+    */
+   consumer_data->common.compile_times[PCO_PROF_TIME_REV_LINK_NIR] +=
+      elapsed_time;
+   producer_data->common.compile_times[PCO_PROF_TIME_REV_LINK_NIR] +=
+      elapsed_time;
 
    if (pco_should_print_nir(producer)) {
       puts("producer after pco_rev_link_nir:");
@@ -892,6 +952,15 @@ static inline bool should_spill_shmem(const pco_ctx *ctx, unsigned shared_size)
    return ((float)shared_size / (float)max_shmem) > PCO_SHMEM_THRESHOLD;
 }
 
+static void
+nir_remove_non_entrypoints_or_preamble(nir_shader *nir)
+{
+   nir_foreach_function_safe(func, nir) {
+      if (!func->is_entrypoint && !func->is_preamble)
+         exec_node_remove(&func->node);
+   }
+}
+
 /**
  * \brief Lowers a NIR shader.
  *
@@ -901,7 +970,12 @@ static inline bool should_spill_shmem(const pco_ctx *ctx, unsigned shared_size)
  */
 void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
 {
+   const int64_t start_time = os_time_get();
+
    bool internal = nir->info.internal;
+
+   if (nir->info.stage == MESA_SHADER_VERTEX && nir->xfb_info)
+      pco_nir_link_clip_cull_vars(nir, NULL);
 
    NIR_PASS(_,
             nir,
@@ -1052,6 +1126,10 @@ void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
       NIR_PASS(_, nir, nir_lower_is_helper_invocation);
       NIR_PASS(_, nir, pco_nir_lower_fs_intrinsics);
    } else if (nir->info.stage == MESA_SHADER_VERTEX) {
+      /* If needed, duplicate the point size for xfb prior to it being clamped.
+       */
+      NIR_PASS(_, nir, pco_nir_point_size_xfb);
+
       NIR_PASS(_,
                nir,
                nir_lower_point_size,
@@ -1065,12 +1143,20 @@ void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
       NIR_PASS(_, nir, pco_nir_lower_vs_intrinsics);
    }
 
+   if (!nir->info.internal && PCO_DEBUG(PREAMBLE)) {
+      NIR_PASS(_, nir, nir_opt_reassociate, nir_reassociate_scalar_math |
+                                            nir_reassociate_cse_heuristic);
+
+      NIR_PASS(_, nir, pco_nir_opt_preamble, data);
+      NIR_PASS(_, nir, pco_nir_lower_preamble_to_scalar);
+   }
+
    if (data->common.uses.usclib) {
       assert(ctx->usclib);
 
       nir_link_shader_functions(nir, ctx->usclib);
       NIR_PASS(_, nir, nir_inline_functions);
-      nir_remove_non_entrypoints(nir);
+      nir_remove_non_entrypoints_or_preamble(nir);
       NIR_PASS(_, nir, nir_opt_deref);
       NIR_PASS(_, nir, nir_lower_vars_to_ssa);
       NIR_PASS(_, nir, nir_remove_dead_derefs);
@@ -1125,6 +1211,9 @@ void pco_lower_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
    }
 
    pco_nir_opt(ctx, nir, data, true);
+
+   data->common.compile_times[PCO_PROF_TIME_LOWER_NIR] =
+      os_time_get() - start_time;
 
    if (pco_should_print_nir(nir)) {
       puts("after pco_lower_nir:");
@@ -1184,6 +1273,8 @@ remat_load_const(nir_builder *b, nir_instr *instr, UNUSED void *cb_data)
  */
 void pco_postprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
 {
+   const int64_t start_time = os_time_get();
+
    bool internal = nir->info.internal;
 
    nir_move_options move_options = nir_move_const_undef | nir_move_copies |
@@ -1204,6 +1295,8 @@ void pco_postprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
       NIR_PASS(_, nir, nir_opt_dce);
       NIR_PASS(_, nir, nir_opt_cse);
    } while (progress);
+
+   NIR_PASS(_, nir, nir_opt_uadd_carry, 32);
 
    pco_nir_opt(ctx, nir, data, false);
 
@@ -1246,6 +1339,9 @@ void pco_postprocess_nir(pco_ctx *ctx, nir_shader *nir, pco_data *data)
    nir_shader_gather_info(nir, nir_shader_get_entrypoint(nir));
 
    gather_data(nir, data);
+
+   data->common.compile_times[PCO_PROF_TIME_POSTPROCESS_NIR] =
+      os_time_get() - start_time;
 
    if (pco_should_print_nir(nir)) {
       puts("after pco_postprocess_nir:");

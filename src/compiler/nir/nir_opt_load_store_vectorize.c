@@ -205,6 +205,7 @@ struct entry {
    const struct intrinsic_info *info;
    enum gl_access_qualifier access;
    bool is_store;
+   bool is_speculated;
 
    nir_deref_instr *deref;
 };
@@ -490,7 +491,8 @@ parse_offset(struct vectorize_ctx *ctx, nir_scalar base, uint64_t *offset, bool 
 
    if (nir_def_is_intrinsic(base.def)) {
       nir_intrinsic_instr *intrin = nir_def_as_intrinsic(base.def);
-      if (intrin->intrinsic == nir_intrinsic_load_vulkan_descriptor)
+      if (intrin->intrinsic == nir_intrinsic_load_vulkan_descriptor ||
+          intrin->intrinsic == nir_intrinsic_load_heap_descriptor)
          base.def = NULL;
    }
 
@@ -718,15 +720,6 @@ mode_to_index(nir_variable_mode mode)
    return ffs(mode) - 1;
 }
 
-static nir_variable_mode
-aliasing_modes(nir_variable_mode modes)
-{
-   /* Global and SSBO can alias */
-   if (modes & (nir_var_mem_ssbo | nir_var_mem_global))
-      modes |= nir_var_mem_ssbo | nir_var_mem_global;
-   return modes;
-}
-
 static void
 calc_alignment(struct entry *entry)
 {
@@ -808,6 +801,8 @@ create_entry(struct vectorize_ctx *ctx,
    entry->instr = &intrin->instr;
    entry->info = info;
    entry->is_store = entry->info->value_src >= 0 || is_shared_append;
+   entry->is_speculated = nir_intrinsic_has_access(intrin) &&
+      (nir_intrinsic_access(intrin) & ACCESS_IS_SPECULATED);
 
    entry->num_components =
       entry->is_store ? intrin->num_components : nir_def_last_component_read(&intrin->def) + 1;
@@ -1530,7 +1525,8 @@ try_vectorize(nir_function_impl *impl, struct vectorize_ctx *ctx,
 
    uint64_t diff = get_offset_diff(low, high);
    nir_variable_mode mode = get_variable_mode(low);
-   if ((mode & ctx->options->robust_modes) || high->index == -1) {
+   if ((mode & ctx->options->robust_modes) || high->index == -1 ||
+       low->is_speculated) {
       /* Only vectorize robust modes or hoist low entries, if robustness is ensured. */
       if (check_for_robustness(ctx, low, diff))
          return false;
@@ -1965,7 +1961,7 @@ process_block(nir_function_impl *impl, struct vectorize_ctx *ctx, nir_block *blo
          mode = nir_intrinsic_memory_modes(intrin);
       else if (!mode)
          mode = nir_src_as_deref(intrin->src[info->deref_src])->modes;
-      if (!(mode & aliasing_modes(ctx->options->modes)))
+      if (!nir_modes_may_alias(mode, ctx->options->modes))
          continue;
       unsigned mode_index = mode_to_index(mode);
 

@@ -169,8 +169,16 @@ static unsigned int get_screen_supported_va_rt_formats(struct pipe_screen *pscre
                                           entrypoint) ||
        pscreen->is_video_format_supported(pscreen, PIPE_FORMAT_YUYV,
                                           profile,
+                                          entrypoint) ||
+       pscreen->is_video_format_supported(pscreen, PIPE_FORMAT_NV16,
+                                          profile,
                                           entrypoint))
       supported_rt_formats |= VA_RT_FORMAT_YUV422;
+
+   if (pscreen->is_video_format_supported(pscreen, PIPE_FORMAT_P210,
+                                          profile,
+                                          entrypoint))
+      supported_rt_formats |= VA_RT_FORMAT_YUV422_10;
 
    if (pscreen->is_video_format_supported(pscreen, PIPE_FORMAT_R8G8B8A8_UNORM,
                                           profile,
@@ -645,6 +653,8 @@ vlVaCreateConfig(VADriverContextP ctx, VAProfile profile, VAEntrypoint entrypoin
    if (!config)
       return VA_STATUS_ERROR_ALLOCATION_FAILED;
 
+   config->b.type = VL_VA_OBJECT_CONFIG;
+
    if (profile == VAProfileNone) {
       if (!vl_vpp_supported(pscreen)) {
          FREE(config);
@@ -791,7 +801,7 @@ vlVaDestroyConfig(VADriverContextP ctx, VAConfigID config_id)
       return VA_STATUS_ERROR_INVALID_CONTEXT;
 
    mtx_lock(&drv->mutex);
-   config = handle_table_get(drv->htab, config_id);
+   config = vlVaLookupConfig(drv, config_id);
 
    if (!config) {
       mtx_unlock(&drv->mutex);
@@ -821,7 +831,7 @@ vlVaQueryConfigAttributes(VADriverContextP ctx, VAConfigID config_id, VAProfile 
       return VA_STATUS_ERROR_INVALID_CONTEXT;
 
    mtx_lock(&drv->mutex);
-   config = handle_table_get(drv->htab, config_id);
+   config = vlVaLookupConfig(drv, config_id);
    mtx_unlock(&drv->mutex);
 
    if (!config)

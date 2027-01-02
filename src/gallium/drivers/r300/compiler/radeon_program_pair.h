@@ -89,6 +89,8 @@ struct rc_pair_instruction_source *rc_pair_get_src(struct rc_pair_instruction *p
 
 int rc_pair_get_src_index(struct rc_pair_instruction *pair_inst,
                           struct rc_pair_instruction_source *src);
+
+void rc_pair_update_source_usage(struct rc_pair_instruction *pair);
 /*@}*/
 
 /**
@@ -97,10 +99,10 @@ int rc_pair_get_src_index(struct rc_pair_instruction *pair_inst,
 /*@{*/
 struct radeon_pair_handler;
 
-void rc_pair_translate(struct radeon_compiler *cc, void *user);
-void rc_pair_schedule(struct radeon_compiler *cc, void *user);
-void rc_pair_regalloc(struct radeon_compiler *cc, void *user);
-void rc_pair_remove_dead_sources(struct radeon_compiler *c, void *user);
+void rc_pair_translate(struct radeon_compiler *cc);
+void rc_pair_schedule(struct radeon_compiler *cc);
+void rc_pair_regalloc(struct radeon_compiler *cc);
+void rc_pair_remove_dead_sources(struct radeon_compiler *c);
 /*@}*/
 
 #endif /* __RADEON_PROGRAM_PAIR_H_ */

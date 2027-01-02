@@ -295,7 +295,12 @@ cpuid(uint32_t ax, uint32_t *p)
      : "0" (ax)
    );
 #elif DETECT_CC_MSVC
-   __cpuid(p, ax);
+   int regs[4];
+   __cpuid(regs, ax);
+   p[0] = (uint32_t)regs[0];
+   p[1] = (uint32_t)regs[1];
+   p[2] = (uint32_t)regs[2];
+   p[3] = (uint32_t)regs[3];
 #else
    p[0] = 0;
    p[1] = 0;
@@ -332,7 +337,12 @@ cpuid_count(uint32_t ax, uint32_t cx, uint32_t *p)
      : "0" (ax), "2" (cx)
    );
 #elif DETECT_CC_MSVC
-   __cpuidex(p, ax, cx);
+   int regs[4];
+   __cpuidex(regs, ax, cx);
+   p[0] = (uint32_t)regs[0];
+   p[1] = (uint32_t)regs[1];
+   p[2] = (uint32_t)regs[2];
+   p[3] = (uint32_t)regs[3];
 #else
    p[0] = 0;
    p[1] = 0;
@@ -567,7 +577,7 @@ get_cpu_topology(bool zen)
 
       uint32_t L3_found[UTIL_MAX_CPUS] = {0};
       uint32_t num_L3_caches = 0;
-      util_affinity_mask *L3_affinity_masks = NULL;
+      static util_affinity_mask L3_affinity_masks[UTIL_MAX_CPUS];
 
       /* Query APIC IDs from each CPU core.
        *
@@ -635,10 +645,6 @@ get_cpu_topology(bool zen)
             if (idx == -1) {
                idx = num_L3_caches;
                L3_found[num_L3_caches++] = l3_id;
-               L3_affinity_masks = realloc(L3_affinity_masks, sizeof(util_affinity_mask) * num_L3_caches);
-               if (!L3_affinity_masks)
-                  return;
-               memset(&L3_affinity_masks[num_L3_caches - 1], 0, sizeof(util_affinity_mask));
             }
             util_cpu_caps.cpu_to_L3[i] = idx;
             L3_affinity_masks[idx][i / 32] |= cpu_bit;
@@ -648,7 +654,7 @@ get_cpu_topology(bool zen)
       }
 
       util_cpu_caps.num_L3_caches = num_L3_caches;
-      util_cpu_caps.L3_affinity_mask = L3_affinity_masks;
+      util_cpu_caps.L3_affinity_mask = num_L3_caches ? L3_affinity_masks : NULL;
 
       if (saved) {
          if (debug_get_option_dump_cpu()) {
@@ -860,6 +866,12 @@ _util_cpu_detect_once(void)
 
    util_cpu_caps.max_cpus = total_cpus;
    util_cpu_caps.num_cpu_mask_bits = align(total_cpus, 32);
+
+   if (!util_get_current_thread_affinity(util_cpu_caps.initial_affinity_mask,
+                                         util_cpu_caps.num_cpu_mask_bits)) {
+      memset(util_cpu_caps.initial_affinity_mask, 0xff,
+             sizeof(util_cpu_caps.initial_affinity_mask));
+   }
 
    /* Make the fallback cacheline size nonzero so that it can be
     * safely passed to align().

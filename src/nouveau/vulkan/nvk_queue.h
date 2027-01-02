@@ -5,6 +5,7 @@
 #ifndef NVK_QUEUE_H
 #define NVK_QUEUE_H 1
 
+#include "nvk_mem_arena.h"
 #include "nvk_mem_stream.h"
 #include "nv_push.h"
 
@@ -18,20 +19,27 @@ struct nvk_device;
 struct nvkmd_mem;
 struct nvkmd_ctx;
 
-struct nvk_queue_state {
-   struct {
-      uint32_t alloc_count;
-   } images;
+struct nvk_queue_engine_heap_state {
+   uint64_t image_heap_addr;
+   uint64_t sampler_heap_addr;
+   uint32_t image_count;
+   uint32_t sampler_count;
+};
 
-   struct {
-      uint32_t alloc_count;
-   } samplers;
+struct nvk_queue_heap_state {
+   struct nvk_queue_engine_heap_state cs;
+   struct nvk_queue_engine_heap_state gfx;
+};
 
-   struct {
-      struct nvkmd_mem *mem;
-      uint32_t bytes_per_warp;
-      uint32_t bytes_per_tpc;
-   } slm;
+struct nvk_queue_slm_state {
+   struct nvk_mem_arena arena;
+
+   /*
+    * Total byte size declared to hardware
+    *
+    * May be less than nvk_mem_arena_size_B(&qss->arena)
+    */
+   uint64_t size;
 };
 
 struct nvk_queue {
@@ -47,10 +55,13 @@ struct nvk_queue {
     */
    struct nvk_mem_stream push_stream;
 
-   struct nvk_queue_state state;
+   struct nvk_queue_heap_state heap_state;
+   struct nvk_queue_slm_state slm_state;
 
    /* CB0 for all draw commands on this queue */
    struct nvkmd_mem *draw_cb0;
+
+   uint64_t shader_heap_update_count;
 };
 
 static inline struct nvk_device *

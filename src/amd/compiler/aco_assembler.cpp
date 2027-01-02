@@ -57,8 +57,10 @@ struct asm_context {
          opcode = &instr_info.opcode_gfx11[0];
       else if (gfx_level <= GFX11_7)
          opcode = &instr_info.opcode_gfx11_7[0];
-      else
+      else if (gfx_level <= GFX12_1)
          opcode = &instr_info.opcode_gfx12[0];
+      else
+         opcode = &instr_info.opcode_gfx13[0];
    }
 
    int subvector_begin_pos = -1;
@@ -98,7 +100,7 @@ get_vopd_opy_start(const Instruction* instr)
 uint32_t
 reg(asm_context& ctx, PhysReg reg)
 {
-   if (ctx.gfx_level >= GFX11) {
+   if (ctx.gfx_level < GFX11) {
       if (reg == m0)
          return sgpr_null.reg();
       else if (reg == sgpr_null)
@@ -704,7 +706,10 @@ emit_mtbuf_instruction_gfx12(asm_context& ctx, std::vector<uint32_t>& out, const
    uint32_t img_format = ac_get_tbuffer_format(ctx.gfx_level, mtbuf.dfmt, mtbuf.nfmt);
 
    uint32_t encoding = 0b110001 << 26;
-   encoding |= 0b1000 << 18;
+   if (ctx.gfx_level >= GFX13)
+      encoding |= 0b1110 << 18;
+   else
+      encoding |= 0b1000 << 18;
    encoding |= opcode << 14;
    if (instr->operands[2].isConstant()) {
       assert(instr->operands[2].constantValue() == 0);
@@ -791,7 +796,7 @@ emit_mimg_instruction(asm_context& ctx, std::vector<uint32_t>& out, const Instru
    }
    encoding |= (0x1F & (reg(ctx, instr->operands[0]) >> 2)) << 16; /* T# (resource) */
 
-   assert(!mimg.d16 || ctx.gfx_level >= GFX9);
+   assert(!mimg.d16 || ctx.gfx_level >= GFX8);
    if (ctx.gfx_level >= GFX11) {
       if (!instr->operands[1].isUndefined())
          encoding |= (0x1F & (reg(ctx, instr->operands[1]) >> 2)) << 26; /* sampler */
@@ -852,7 +857,8 @@ emit_mimg_instruction_gfx12(asm_context& ctx, std::vector<uint32_t>& out, const 
       vaddr[k++] = reg(ctx, instr->operands[i], 8);
    }
    int num_vaddr = instr->operands.size() - 3;
-   for (int i = 0; i < (int)MIN2(instr->operands.back().size() - 1, ARRAY_SIZE(vaddr) - num_vaddr); i++)
+   for (int i = 0; i < (int)MIN2(instr->operands.back().size() - 1, ARRAY_SIZE(vaddr) - num_vaddr);
+        i++)
       vaddr[num_vaddr + i] = reg(ctx, instr->operands.back(), 8) + i + 1;
 
    encoding = 0;
@@ -1008,7 +1014,8 @@ emit_exp_instruction(asm_context& ctx, std::vector<uint32_t>& out, const Instruc
    /* GFX6 (except OLAND and HAINAN) has a bug that it only looks at the X
     * writemask component.
     */
-   if (ctx.program->dev.has_gfx6_mrt_export_bug && exp.enabled_mask && exp.dest <= V_008DFC_SQ_EXP_MRTZ) {
+   if (ctx.program->dev.has_gfx6_mrt_export_bug && exp.enabled_mask &&
+       exp.dest <= V_008DFC_SQ_EXP_MRTZ) {
       encoding |= 0x1;
    }
 
@@ -1192,8 +1199,9 @@ emit_sdwa_instruction(asm_context& ctx, std::vector<uint32_t>& out, Instruction*
    uint32_t encoding = 0;
 
    if (instr->isVOPC()) {
-      if (instr->definitions[0].physReg() !=
-          (ctx.gfx_level >= GFX10 && is_cmpx(instr->opcode) ? exec : vcc)) {
+      const aco_alu_opcode_info& info = instr_info.alu_opcode_infos[(int)instr->opcode];
+      bool def0_exec = info.get_def_fixed_reg(instr, ctx.gfx_level, 0) == fixed_exec;
+      if (!def0_exec && instr->definitions[0].physReg() != vcc) {
          encoding |= reg(ctx, instr->definitions[0]) << 8;
          encoding |= 1 << 15;
       }
@@ -1272,6 +1280,8 @@ emit_instruction(asm_context& ctx, std::vector<uint32_t>& out, Instruction* inst
       assert(instr->operands[0].isConstant());
       uint32_t index = instr->operands[0].constantValue();
       ctx.program->debug_info[index].offset = out.size() * 4;
+      return;
+   } else if (instr->opcode == aco_opcode::p_end_with_regs) {
       return;
    }
 

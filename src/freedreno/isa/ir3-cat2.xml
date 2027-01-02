@@ -87,6 +87,10 @@ SOFTWARE.
 	<field name="SRC1_R" pos="43" type="bool" display="(r)"/>
 	<field name="SRC2_R" pos="51" type="bool" display="(r)"/>
 	<derived name="ZERO" expr="#zero" type="bool" display=""/>
+	<derived name="SRC1_BNOT" expr="#false" type="bool"/>
+	<derived name="SRC1_HI" expr="#false" type="bool"/>
+	<derived name="SRC2_BNOT" expr="#false" type="bool"/>
+	<derived name="SRC2_HI" expr="#false" type="bool"/>
 	<encode>
 		<map name="SAT">!!(src->flags &amp; IR3_INSTR_SAT)</map>
 		<map name="DST_CONV">
@@ -109,6 +113,8 @@ SOFTWARE.
 		<field name="SRC1" low="0" high="15" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC1_HI" as="MOD_IS_HI"/>
 		</field>
 	</override>
 	<display>
@@ -119,6 +125,8 @@ SOFTWARE.
 	<field name="SRC1" low="0" high="15" type="#multisrc">
 		<param name="SRC1_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC1_HI" as="MOD_IS_HI"/>
 	</field>
 </bitset>
 
@@ -133,10 +141,14 @@ SOFTWARE.
 		<field name="SRC1" low="0" high="15" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC1_HI" as="MOD_IS_HI"/>
 		</field>
 		<field name="SRC2" low="16" high="31" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC2_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC2_HI" as="MOD_IS_HI"/>
 		</field>
 	</override>
 	<display>
@@ -145,10 +157,14 @@ SOFTWARE.
 	<field name="SRC1" low="0" high="15" type="#multisrc">
 		<param name="SRC1_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC1_HI" as="MOD_IS_HI"/>
 	</field>
 	<field name="SRC2" low="16" high="31" type="#multisrc">
 		<param name="SRC2_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC2_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC2_HI" as="MOD_IS_HI"/>
 	</field>
 	<pattern low="48" high="50">xxx</pattern>  <!-- COND -->
 </bitset>
@@ -163,10 +179,14 @@ SOFTWARE.
 		<field name="SRC1" low="0" high="15" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC1_HI" as="MOD_IS_HI"/>
 		</field>
 		<field name="SRC2" low="16" high="31" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC2_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC2_HI" as="MOD_IS_HI"/>
 		</field>
 	</override>
 	<display>
@@ -175,10 +195,14 @@ SOFTWARE.
 	<field name="SRC1" low="0" high="15" type="#multisrc">
 		<param name="SRC1_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC1_HI" as="MOD_IS_HI"/>
 	</field>
 	<field name="SRC2" low="16" high="31" type="#multisrc">
 		<param name="SRC2_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC2_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC2_HI" as="MOD_IS_HI"/>
 	</field>
 	<field name="COND" low="48" high="50" type="#cond"/>
 	<encode>
@@ -196,10 +220,14 @@ SOFTWARE.
 		<field name="SRC1" low="0" high="15" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC1_HI" as="MOD_IS_HI"/>
 		</field>
 		<field name="SRC2" low="16" high="31" type="#multisrc">
 			<param name="ZERO" as="SRC_R"/>
 			<param name="FULL"/>
+			<param name="SRC2_BNOT" as="MOD_IS_BNOT"/>
+			<param name="SRC2_HI" as="MOD_IS_HI"/>
 		</field>
 	</override>
 	<display>
@@ -209,10 +237,14 @@ SOFTWARE.
 	<field name="SRC1" low="0" high="15" type="#multisrc">
 		<param name="SRC1_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC1_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC1_HI" as="MOD_IS_HI"/>
 	</field>
 	<field name="SRC2" low="16" high="31" type="#multisrc">
 		<param name="SRC2_R" as="SRC_R"/>
 		<param name="FULL"/>
+		<param name="SRC2_BNOT" as="MOD_IS_BNOT"/>
+		<param name="SRC2_HI" as="MOD_IS_HI"/>
 	</field>
 	<pattern low="48" high="49">xx</pattern>  <!-- COND -->
 	<pattern low="53" high="58">111001</pattern>
@@ -281,6 +313,8 @@ SOFTWARE.
 
 <bitset name="add.u" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">010000</pattern>
+
+	<!-- (neg) src modifiers are ignored. -->
 </bitset>
 
 <bitset name="add.s" extends="#instruction-cat2-2src">
@@ -325,18 +359,26 @@ SOFTWARE.
 
 <bitset name="and.b" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">011100</pattern>
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
+	<derived name="SRC2_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="or.b" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">011101</pattern>
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
+	<derived name="SRC2_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="not.b" extends="#instruction-cat2-1src">
 	<pattern low="53" high="58">011110</pattern>
+
+	<!-- src1 (neg) modifier is ignored on a5xx-a7xx -->
 </bitset>
 
 <bitset name="xor.b" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">011111</pattern>
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
+	<derived name="SRC2_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="cmpv.u" extends="#instruction-cat2-2src-cond">
@@ -376,43 +418,70 @@ SOFTWARE.
 </bitset>
 
 <bitset name="mull.u" extends="#instruction-cat2-2src">
+	<!-- modifier bits do nothing on a750. -->
 	<pattern low="53" high="58">110010</pattern>
 </bitset>
 
 <bitset name="bfrev.b" extends="#instruction-cat2-1src">
 	<pattern low="53" high="58">110011</pattern>
+
+	<!-- blob disassembles bfrev.b's modifier as (neg) instead of (not), but it's ignored on a530 and (not) on a660/a750 -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="clz.s" extends="#instruction-cat2-1src">
 	<doc>Number of leading bits (including sign) that match the sign bit, or -1 for input of 0/~0.</doc>
 	<pattern low="53" high="58">110100</pattern>
+
+	<!-- (neg) flag is a no-op, which matches the behavior of a (not) for this opcode -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="clz.b" extends="#instruction-cat2-1src">
-	<doc>Number of leading zeroes, or -1 if the input was 0.</doc>
+	<doc>
+		Number of leading zeroes, or -1 if the input was 0.
+
+		On a3xx (a306), an input of 0 instead returns the source's bit
+		size (32, or 16 for a half source), matching NIR's uclz.
+	</doc>
 	<pattern low="53" high="58">110101</pattern>
+
+	<!-- blob disassembles clz.b's modifier as (neg) instead of (not), but it behaves as (not) on a3xx and a5xx-a7xx -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="shl.b" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">110110</pattern>
+
+	<!-- (neg) mods are ignored on a5xx.  On a6xx+ it's (not) in src1 and (neg) in src2. -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="shr.b" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">110111</pattern>
+	<!-- (neg) mods are ignored on a5xx.  On a6xx+ it's (not) in src1 and (neg) in src2. -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="ashr.b" extends="#instruction-cat2-2src">
 	<pattern low="53" high="58">111000</pattern>
+
+	<!-- (neg) mods are ignored on a5xx.  On a6xx+ it's ignored in src1 and (neg) in src2. -->
 </bitset>
 
 <bitset name="mgen.b" extends="#instruction-cat2-2src">
 	<doc>Returns (1 &lt;&lt; (src0 &amp; (bit_size - 1)) - 1) &lt;&lt; (src1 &amp; (bit_size - 1)).</doc>
 	<pattern low="53" high="58">111010</pattern>
+
+	<!-- (neg) modifier is ignored on a5xx-a7xx -->
 </bitset>
 
 <bitset name="getbit.b" extends="#instruction-cat2-2src">
 	<doc>Returns src0 >> (src1 &amp; (bit_size - 1)) &amp; 1.</doc>
 	<pattern low="53" high="58">111011</pattern>
+
+	<!-- (neg) mods are ignored on a5xx.  On a6xx+ it's (not) in src1 and ignored in src2. -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="setrm" extends="#instruction-cat2-1src">
@@ -421,14 +490,72 @@ SOFTWARE.
 
 <bitset name="cbits.b" extends="#instruction-cat2-1src">
 	<pattern low="53" high="58">111101</pattern>
+
+	<!-- blob disassembles cbits.b's modifier as (neg) instead of (not), but it's ignored on a530 and behaves as not on a660/a750 -->
+	<derived name="SRC1_BNOT" expr="#true" type="bool"/>
 </bitset>
 
 <bitset name="shb" extends="#instruction-cat2-2src">
+	<gen max="599"/>
 	<pattern low="53" high="58">111110</pattern>
 </bitset>
 
+<bitset name="addh.u32" extends="#instruction-cat2-2src">
+	<doc>
+		src1 + the low or, with (high), the high 16b of src2.  The a750 blob
+		uses it to accumulate the partial products of mad32.u16 for the
+		high half of a 32x32 multiply.
+	</doc>
+	<gen min="600"/>  <!-- checked on a660 with computerator; the a618/a650 blob disassemblers know it too -->
+	<pattern low="53" high="58">111110</pattern>
+	<derived name="SRC2_HI" expr="#true" type="bool"/>
+</bitset>
+
 <bitset name="msad" extends="#instruction-cat2-2src">
+	<gen max="599"/>
 	<pattern low="53" high="58">111111</pattern>
+</bitset>
+
+<bitset name="cat.u32" extends="#instruction-cat2-2src">
+	<doc>
+		Concatenates the low or, with (high), the high 16b of src1 and
+		src2 into (src1 &lt;&lt; 16) | src2.  With FULL clear, the srcs are
+		half regs (and there are no (high) bits), but the dst is still full
+		without DST_CONV.  The blob calls that form cat.u16.  Both forms
+		were checked on a750 with computerator.
+	</doc>
+	<gen min="600"/>  <!-- checked on a660 with computerator; the a650 blob disassembler knows it too -->
+	<!--
+		Display the half-src form as cat.u16 like the blob.  The FULL form
+		falls through to the #instruction-cat2-2src displays.
+	 -->
+	<override>
+		<expr>
+			!{FULL} &amp;&amp; (({SRC1_R} != 0) || ({SRC2_R} != 0)) &amp;&amp;
+			({REPEAT} == 0)
+		</expr>
+		<display>
+			{SY}{SS}{JP}(nop{NOP}) {UL}cat.u16 {SAT}{EI}{DST_HALF}{DST}, {SRC1}, {SRC2}
+		</display>
+	</override>
+	<override>
+		<expr>!{FULL}</expr>
+		<display>
+			{SY}{SS}{JP}{REPEAT}{UL}cat.u16 {SAT}{EI}{DST_HALF}{DST}, {SRC1}, {SRC2}
+		</display>
+	</override>
+	<pattern low="53" high="58">111111</pattern>
+	<derived name="DST_HALF" expr="#false" type="bool" display="h"/>
+	<derived name="SRC1_HI" type="bool">
+		<expr>{FULL}</expr>
+	</derived>
+	<derived name="SRC2_HI" type="bool">
+		<expr>{FULL}</expr>
+	</derived>
+	<encode>
+		<!-- The dst is full for both forms. -->
+		<map name="DST_CONV">0</map>
+	</encode>
 </bitset>
 
 </isa>

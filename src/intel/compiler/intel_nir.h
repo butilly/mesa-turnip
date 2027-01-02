@@ -12,13 +12,16 @@ extern "C" {
 #endif
 
 struct intel_device_info;
+struct intel_shader_info;
 
 #define intel_nir_tess_field(b, field)                                  \
    nir_ubitfield_extract_imm(b, nir_load_tess_config_intel(b),          \
                              INTEL_TESS_CONFIG_##field##_OFFSET,        \
                              INTEL_TESS_CONFIG_##field##_SIZE)
 
-typedef nir_def *(*intel_nir_rt_write_cb)(nir_builder *, signed rt, void *data);
+typedef nir_def *(*intel_nir_rt_write_cb)(nir_builder *, signed rt,
+                                          struct intel_shader_info *info,
+                                          void *data);
 
 void intel_nir_apply_tcs_quads_workaround(nir_shader *nir);
 bool intel_nir_rebase_const_offset_ubo_loads(nir_shader *shader);
@@ -28,9 +31,18 @@ bool intel_nir_clamp_image_1d_2d_array_sizes(nir_shader *shader);
 bool intel_nir_clamp_per_vertex_loads(nir_shader *shader);
 bool intel_nir_cleanup_resource_intel(nir_shader *shader);
 
+bool intel_nir_lower_cmat(nir_shader *nir,
+                          const struct intel_device_info *devinfo);
+
+struct glsl_cmat_description
+intel_nir_cmat_tile(const struct intel_device_info *devinfo,
+                    struct glsl_cmat_description desc,
+                    unsigned subgroup_size);
+
 bool intel_nir_lower_fragment_outputs(nir_shader *shader,
                                       unsigned nr_colour_regions,
                                       bool replicate_alpha,
+                                      struct intel_shader_info *info,
                                       intel_nir_rt_write_cb cb,
                                       void *cb_data);
 bool intel_nir_lower_non_uniform_barycentric_at_sample(nir_shader *nir);
@@ -42,6 +54,7 @@ bool intel_nir_lower_patch_vertices_tes(nir_shader *shader);
 bool intel_nir_lower_shading_rate_output(nir_shader *nir);
 bool intel_nir_lower_sparse_intrinsics(nir_shader *nir, bool jay);
 
+bool intel_nir_lower_local_ids(nir_shader *nir);
 bool intel_nir_lower_vec2_surface_sampler(nir_shader *nir);
 
 bool intel_nir_opt_peephole_ffma(nir_shader *shader);
@@ -71,6 +84,26 @@ bool intel_nir_pulls_at_sample(nir_shader *shader);
 unsigned intel_nir_split_conversions_cb(const nir_instr *instr, void *data);
 
 bool intel_nir_lower_printf(nir_shader *nir);
+
+/* Reservation offset initially points past this header and is buffer-relative.
+ * Each record commits by setting INTEL_SHADER_ABORT_RECORD_READY after its
+ * payload is flushed to system memory.
+ */
+struct intel_shader_abort_header {
+   uint64_t reservation_offset;
+};
+
+#define INTEL_SHADER_ABORT_RECORD_READY (1u << 31)
+
+/* API records contain a 64-bit length followed by the payload, with
+ * each record starting on an 8-byte boundary.  In the GPU buffer, bit 31
+ * of message_size marks a committed record until cleared by the host.
+ */
+struct intel_shader_abort_record {
+   uint64_t message_size;
+};
+
+bool intel_nir_lower_abort(nir_shader *nir, unsigned buffer_size, bool by_timeout);
 
 #ifdef __cplusplus
 }

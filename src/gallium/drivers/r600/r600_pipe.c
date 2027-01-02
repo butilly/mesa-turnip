@@ -11,6 +11,7 @@
 #include "r600d.h"
 
 #include <errno.h>
+#include "compiler/glsl_types.h"
 #include "pipe/p_shader_tokens.h"
 #include "util/u_debug.h"
 #include "util/u_endian.h"
@@ -302,8 +303,6 @@ static void r600_init_shader_caps(struct r600_screen *rscreen)
 			R600_MAX_CONST_BUFFER_SIZE;
 
 		caps->max_const_buffers = R600_MAX_USER_CONST_BUFFERS;
-		caps->cont_supported = true;
-		caps->tgsi_sqrt_supported = true;
 		caps->indirect_temp_addr = true;
 		caps->indirect_const_addr = true;
 		caps->integers = true;
@@ -406,7 +405,10 @@ static void r600_init_screen_caps(struct r600_screen *rscreen)
 	enum radeon_family family = rscreen->b.family;
 
 	/* Supported features (boolean caps). */
-	caps->prefer_real_buffer_in_constbuf0 = true;
+	/* On big-endian r600_set_constant_buffer() swaps user buffers to little
+	 * endian; a real buffer from the threaded context is uploaded as is.
+	 */
+	caps->prefer_real_buffer_in_constbuf0 = !UTIL_ARCH_BIG_ENDIAN;
 	caps->npot_textures = true;
 	caps->mixed_framebuffer_sizes = true;
 	caps->mixed_color_depth_bits = true;
@@ -459,6 +461,7 @@ static void r600_init_screen_caps(struct r600_screen *rscreen)
 	caps->can_bind_const_buffer_as_vertex = true;
 	caps->allow_mapped_buffers_during_execution = true;
 	caps->robust_buffer_access_behavior = true;
+	caps->alpha_to_coverage_dither_control = true;
 
 	caps->vertex_input_alignment = PIPE_VERTEX_INPUT_ALIGNMENT_4BYTE;
 
@@ -495,6 +498,7 @@ static void r600_init_screen_caps(struct r600_screen *rscreen)
 	caps->texture_buffer_offset_alignment = 4;
 	caps->glsl_feature_level_compatibility =
 	caps->glsl_feature_level = family >= CHIP_CEDAR ? 460 : 330;
+	caps->fs_sample_variables = family >= CHIP_CEDAR;
 
 	/* Supported except the original R600. */
 	caps->indep_blend_enable =
@@ -513,7 +517,6 @@ static void r600_init_screen_caps(struct r600_screen *rscreen)
 	caps->shader_array_components =
 	caps->query_buffer_object =
 	caps->image_store_formatted =
-	caps->alpha_to_coverage_dither_control =
 	caps->image_atomic_inc_wrap = family >= CHIP_CEDAR;
 	caps->max_texture_gather_components = family >= CHIP_CEDAR ? 4 : 0;
 	/* kernel command checker support is also required */
@@ -602,7 +605,6 @@ static void r600_init_screen_caps(struct r600_screen *rscreen)
 	caps->max_varyings = 32;
 
 	caps->texture_border_color_quirk = PIPE_QUIRK_TEXTURE_BORDER_COLOR_SWIZZLE_R600;
-	caps->endianness = PIPE_ENDIAN_LITTLE;
 
 	caps->device_type = rscreen->b.info.has_dedicated_vram
 	   ? PIPE_DEVICE_TYPE_DISCRETE_GPU
@@ -662,6 +664,8 @@ static void r600_destroy_screen(struct pipe_screen* pscreen)
 	}
 
 	r600_destroy_common_screen(&rscreen->b);
+
+	glsl_type_singleton_decref();
 }
 
 static struct pipe_resource *r600_resource_create(struct pipe_screen *screen,
@@ -713,6 +717,8 @@ struct pipe_screen *r600_screen_create(struct radeon_winsys *ws,
 		FREE(rscreen);
 		return NULL;
 	}
+
+	glsl_type_singleton_init_or_ref();
 
 	rscreen->b.b.finalize_nir = r600_finalize_nir;
 

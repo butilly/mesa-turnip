@@ -160,7 +160,7 @@ map_input(nir_builder *b, nir_intrinsic_instr *intr, void *data)
    else
       ty = INT;
    test->inputs.push_back(nir_algebraic_pattern_test_input(nir_instr_as_load_const(nir_def_instr(load)),
-                                                           ty, test->fuzzing_bits));
+                                                           ty, test->fuzzing_bits, nir_intrinsic_base(intr)));
    test->fuzzing_bits += get_seed_bit_size(ty) * intr->def.num_components;
 
    nir_def_replace(&intr->def, load);
@@ -171,11 +171,11 @@ map_input(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 static const uint64_t uint_inputs[INPUT_VALUE_COUNT] = {
    0,
    1,
-   2,
    3,
    4,
    32,
    64,
+   0x80000000,
    UINT64_MAX,
 };
 
@@ -195,10 +195,10 @@ static const double float_inputs[INPUT_VALUE_COUNT] = {
    1,
    -1,
    0.12345,
+   2,
    NAN,
    INFINITY,
    -INFINITY,
-   DBL_MIN,
 };
 
 void
@@ -463,10 +463,13 @@ nir_algebraic_pattern_test::set_inputs(uint32_t seed)
             load->value[comp] = nir_const_value_for_raw_uint(uint_inputs[val & INPUT_VALUE_MASK],
                                                              load->def.bit_size);
             break;
-         case INT:
-            load->value[comp] = nir_const_value_for_raw_uint(int_inputs[val & INPUT_VALUE_MASK],
-                                                             load->def.bit_size);
+         case INT: {
+            int64_t test_input = int_inputs[val & INPUT_VALUE_MASK];
+            test_input = MAX2(test_input, u_intN_min(load->def.bit_size));
+            test_input = MIN2(test_input, u_intN_max(load->def.bit_size));
+            load->value[comp] = nir_const_value_for_int(test_input, load->def.bit_size);
             break;
+         }
          }
       }
    }
@@ -475,11 +478,14 @@ nir_algebraic_pattern_test::set_inputs(uint32_t seed)
 bool
 nir_algebraic_pattern_test::check_variable_conds()
 {
-   if (variable_conds.empty())
+   if (variable_conds.empty() && !transform_cond)
       return true;
 
    nir_fp_analysis_state range_ht = nir_create_fp_analysis_state(b->impl);
    nir_search_state state = {
+      .shader = b->shader,
+      .options = b->shader->options,
+      .info = &b->shader->info,
       .range_ht = &range_ht,
       .numlsb_ht = _mesa_pointer_hash_table_create(NULL),
    };
@@ -494,6 +500,21 @@ nir_algebraic_pattern_test::check_variable_conds()
          result = false;
          break;
       }
+   }
+
+   if (result && transform_cond) {
+      nir_match_variable vars[NIR_SEARCH_MAX_VARIABLES];
+      for (auto input : inputs) {
+         nir_match_variable *var = &vars[input.index];
+         var->num_components = input.instr->def.num_components;
+         var->src.src = nir_src_for_ssa(&input.instr->def);
+         memset(var->src.swizzle, 0, sizeof(var->src.swizzle));
+         for (unsigned i = 0; i < input.instr->def.num_components; i++)
+            var->src.swizzle[i] = i;
+      }
+
+      if (!transform_cond(&state, vars))
+         result = false;
    }
 
    _mesa_hash_table_destroy(state.numlsb_ht, NULL);

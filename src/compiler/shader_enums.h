@@ -1290,6 +1290,13 @@ enum gl_access_qualifier
     * one-time accesses or if the data is larger than what the memory can store.
     */
    ACCESS_ESTREAM_PAN = (1 << 22),
+
+   /**
+    * Whether a load has been speculated. This means the load may be
+    * out-of-bounds, even if the application has not enabled robustness
+    * features.
+    */
+   ACCESS_IS_SPECULATED = (1 << 23),
 };
 
 enum gl_tess_spacing
@@ -1652,6 +1659,7 @@ typedef enum {
    SCOPE_WORKGROUP,
    SCOPE_QUEUE_FAMILY,
    SCOPE_DEVICE,
+   SCOPE_CROSS_DEVICE,
 } mesa_scope;
 
 const char *mesa_scope_name(mesa_scope scope);

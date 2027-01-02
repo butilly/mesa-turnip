@@ -154,10 +154,10 @@ has_multiple_report_ray_intersection(nir_function_impl *impl)
 
 static void
 build_accept_ray(nir_builder *b,
-                 const struct intel_device_info *devinfo)
+                 const struct intel_device_info *devinfo, bool sector_layout)
 {
    /* Set the "valid" bit in mem_hit */
-   nir_def *ray_addr = brw_nir_rt_mem_hit_addr(b, false /* committed */, devinfo);
+   nir_def *ray_addr = brw_nir_rt_mem_hit_addr(b, false /* committed */, devinfo, sector_layout);
    nir_def *flags_dw_addr = nir_iadd_imm(b, ray_addr, 12);
    nir_store_global(b, nir_ior(b, nir_load_global(b, 1, 32, flags_dw_addr),
                                nir_imm_int(b, 1 << 16)),
@@ -205,12 +205,14 @@ brw_nir_lower_intersection_shader(nir_shader *intersection,
                                   const struct brw_nir_lower_rt_state *state)
 {
    const struct intel_device_info *devinfo = state->devinfo;
+   const bool sector_layout = brw_rt_uses_sector_layout(devinfo, state->key->base.use_efficient_64bit);
    void *dead_ctx = ralloc_context(intersection);
 
    nir_function_impl *any_hit_impl = NULL;
    struct hash_table *any_hit_var_remap = NULL;
    bool ahs_has_reject_or_terminate = false;
    if (any_hit) {
+      intersection->info.uses_abort |= any_hit->info.uses_abort;
       nir_shader *any_hit_tmp = nir_shader_clone(dead_ctx, any_hit);
       ahs_has_reject_or_terminate = any_hit_has_reject_or_terminate(any_hit_tmp);
       NIR_PASS(_, any_hit_tmp, nir_opt_dce);
@@ -227,24 +229,31 @@ brw_nir_lower_intersection_shader(nir_shader *intersection,
    nir_builder build = nir_builder_at(nir_before_impl(impl));
    nir_builder *b = &build;
 
-   nir_def *t_addr = brw_nir_rt_mem_hit_addr(b, false /* committed */, devinfo);
+   nir_def *t_addr = brw_nir_rt_mem_hit_addr(b, false /* committed */, devinfo, sector_layout);
    nir_variable *commit =
       nir_local_variable_create(impl, glsl_bool_type(), "ray_commit");
    nir_store_var(b, commit, nir_imm_false(b), 0x1);
 
-   assert(nir_block_num_preds(impl->end_block) == 1);
+   nir_block *normal_exit = NULL;
    nir_foreach_pred(block, impl->end_block) {
-      b->cursor = nir_after_block_before_jump(block);
+      if (nir_block_ends_in_jump(block) &&
+          nir_instr_as_jump(nir_block_last_instr(block))->type == nir_jump_abort)
+         continue;
+
+      assert(normal_exit == NULL);
+      normal_exit = block;
+   }
+   if (normal_exit != NULL) {
+      b->cursor = nir_after_block_before_jump(normal_exit);
       nir_push_if(b, nir_load_var(b, commit));
       {
-         build_accept_ray(b, devinfo);
+         build_accept_ray(b, devinfo, sector_layout);
       }
       nir_push_else(b, NULL);
       {
          nir_ignore_ray_intersection(b);
       }
       nir_pop_if(b, NULL);
-      break;
    }
 
    nir_foreach_block_safe(block, impl) {
@@ -261,10 +270,10 @@ brw_nir_lower_intersection_shader(nir_shader *intersection,
 
                struct brw_nir_rt_mem_ray_defs ray_def;
                brw_nir_rt_load_mem_ray(b, &ray_def, BRW_RT_BVH_LEVEL_WORLD,
-                                       devinfo);
+                                       devinfo, sector_layout);
 
                struct brw_nir_rt_mem_hit_defs hit_in = {};
-               brw_nir_rt_load_mem_hit(b, &hit_in, false, devinfo);
+               brw_nir_rt_load_mem_hit(b, &hit_in, false, devinfo, sector_layout);
 
                /* hit_in.t is initialized to ray_def.t_far when the tracing
                 * starts, and will be kept up to date as closer hits are
@@ -309,7 +318,7 @@ brw_nir_lower_intersection_shader(nir_shader *intersection,
                      nir_store_var(b, commit, nir_imm_true(b), 0x1);
 
                      nir_def *ray_addr =
-                        brw_nir_rt_mem_ray_addr(b, brw_nir_rt_stack_addr(b, devinfo),
+                        brw_nir_rt_mem_ray_addr(b, brw_nir_rt_stack_addr(b, devinfo, sector_layout),
                                                 BRW_RT_BVH_LEVEL_OBJECT);
 
                      nir_store_global(b, hit_t, nir_iadd_imm(b, ray_addr, 16 + 12));
@@ -348,9 +357,9 @@ brw_nir_lower_intersection_shader(nir_shader *intersection,
                       */
                      if (hit_attrib_used) {
                         nir_def *potential_hit_attrib_addr =
-                           brw_nir_rt_hit_attrib_data_addr(b, false, devinfo);
+                           brw_nir_rt_hit_attrib_data_addr(b, false, devinfo, sector_layout);
                         nir_def *committed_hit_attrib_addr =
-                           brw_nir_rt_hit_attrib_data_addr(b, true, devinfo);
+                           brw_nir_rt_hit_attrib_data_addr(b, true, devinfo, sector_layout);
 
                         brw_nir_memcpy_global(b,
                                               committed_hit_attrib_addr, 64,
@@ -368,7 +377,7 @@ brw_nir_lower_intersection_shader(nir_shader *intersection,
                                                            BRW_RT_RAY_FLAG_TERMINATE_ON_FIRST_HIT);
                         nir_push_if(b, terminate);
                         {
-                           build_accept_ray(b, devinfo);
+                           build_accept_ray(b, devinfo, sector_layout);
                         }
                         nir_pop_if(b, NULL);
                      }

@@ -257,6 +257,8 @@ static const struct opc_info {
    OPC(2, OPC_SHB,          shb),
    OPC(2, OPC_MSAD,         msad),
    OPC(2, OPC_FLAT_B,       flat.b),
+   OPC(2, OPC_ADDH_U32,     addh.u32),
+   OPC(2, OPC_CAT_U32,      cat.u32),
 
    /* category 3: */
    OPC(3, OPC_MAD_U16,      mad.u16),
@@ -284,6 +286,12 @@ static const struct opc_info {
    OPC(3, OPC_DP4ACC,       dp4acc),
    OPC(3, OPC_WMM,          wmm),
    OPC(3, OPC_WMM_ACCU,     wmm.accu),
+   OPC(3, OPC_MAD_F16_MUL2, mad.f16.mul2),
+   OPC(3, OPC_MAD_F32_MUL2, mad.f32.mul2),
+   OPC(3, OPC_MAD_F16_DIV2, mad.f16.div2),
+   OPC(3, OPC_MAD_F32_DIV2, mad.f32.div2),
+   OPC(3, OPC_MAD32_U16,    mad32.u16),
+   OPC(3, OPC_MAD32_BF16,   mad32.bf16),
 
    /* category 4: */
    OPC(4, OPC_RCP,          rcp),

@@ -103,7 +103,8 @@ classify_instruction(struct rc_sub_instruction *inst, int *needrgb, int *needalp
       *needalpha = 1;
       break;
    case RC_OPCODE_DP4: *needalpha = 1; FALLTHROUGH;
-   case RC_OPCODE_DP3: *needrgb = 1; break;
+   case RC_OPCODE_DP3:
+   case RC_OPCODE_DP2A: *needrgb = 1; break;
    default: break;
    }
 }
@@ -333,7 +334,7 @@ check_opcode_support(struct r300_fragment_program_compiler *c, struct rc_sub_ins
  * performing no other changes.
  */
 void
-rc_pair_translate(struct radeon_compiler *cc, void *user)
+rc_pair_translate(struct radeon_compiler *cc)
 {
    struct r300_fragment_program_compiler *c = (struct r300_fragment_program_compiler *)cc;
 

@@ -405,14 +405,15 @@ lower_mul_2x32_64(nir_builder *b, nir_def *x, nir_def *y,
 }
 
 static nir_def *
-lower_imul64(nir_builder *b, nir_def *x, nir_def *y)
+lower_imad64(nir_builder *b, nir_def *x, nir_def *y, nir_def *z)
 {
    nir_def *x_lo = nir_unpack_64_2x32_split_x(b, x);
    nir_def *x_hi = nir_unpack_64_2x32_split_y(b, x);
    nir_def *y_lo = nir_unpack_64_2x32_split_x(b, y);
    nir_def *y_hi = nir_unpack_64_2x32_split_y(b, y);
 
-   nir_def *mul_lo = nir_umul_2x32_64(b, x_lo, y_lo);
+   nir_def *mul_lo = z ? nir_umad_2x32_64(b, x_lo, y_lo, z)
+                       : nir_umul_2x32_64(b, x_lo, y_lo);
    nir_def *res_hi = nir_iadd(b, nir_unpack_64_2x32_split_y(b, mul_lo),
                               nir_iadd(b, nir_imul(b, x_lo, y_hi),
                                        nir_imul(b, x_hi, y_lo)));
@@ -643,34 +644,6 @@ lower_irem64(nir_builder *b, nir_def *n, nir_def *d)
 }
 
 static nir_def *
-lower_extract(nir_builder *b, nir_op op, nir_def *x, nir_def *c)
-{
-   assert(op == nir_op_extract_u8 || op == nir_op_extract_i8 ||
-          op == nir_op_extract_u16 || op == nir_op_extract_i16);
-
-   const int chunk = nir_src_as_uint(nir_src_for_ssa(c));
-   const int chunk_bits =
-      (op == nir_op_extract_u8 || op == nir_op_extract_i8) ? 8 : 16;
-   const int num_chunks_in_32 = 32 / chunk_bits;
-
-   nir_def *extract32;
-   if (chunk < num_chunks_in_32) {
-      extract32 = nir_build_alu(b, op, nir_unpack_64_2x32_split_x(b, x),
-                                nir_imm_int(b, chunk),
-                                NULL, NULL);
-   } else {
-      extract32 = nir_build_alu(b, op, nir_unpack_64_2x32_split_y(b, x),
-                                nir_imm_int(b, chunk - num_chunks_in_32),
-                                NULL, NULL);
-   }
-
-   if (op == nir_op_extract_i8 || op == nir_op_extract_i16)
-      return lower_i2i64(b, extract32);
-   else
-      return lower_u2u64(b, extract32);
-}
-
-static nir_def *
 lower_ufind_msb64(nir_builder *b, nir_def *x)
 {
 
@@ -891,6 +864,8 @@ nir_lower_int64_op_to_options_mask(nir_op opcode)
    case nir_op_imul:
    case nir_op_amul:
       return nir_lower_imul64;
+   case nir_op_imad:
+      return nir_lower_imad64;
    case nir_op_imul_2x32_64:
    case nir_op_umul_2x32_64:
       return nir_lower_imul_2x32_64;
@@ -951,11 +926,6 @@ nir_lower_int64_op_to_options_mask(nir_op opcode)
    case nir_op_ishr:
    case nir_op_ushr:
       return nir_lower_shift64;
-   case nir_op_extract_u8:
-   case nir_op_extract_i8:
-   case nir_op_extract_u16:
-   case nir_op_extract_i16:
-      return nir_lower_extract64;
    case nir_op_ufind_msb:
       return nir_lower_ufind_msb64;
    case nir_op_find_lsb:
@@ -982,7 +952,9 @@ lower_int64_alu_instr(nir_builder *b, nir_alu_instr *alu)
    switch (alu->op) {
    case nir_op_imul:
    case nir_op_amul:
-      return lower_imul64(b, src[0], src[1]);
+      return lower_imad64(b, src[0], src[1], NULL);
+   case nir_op_imad:
+      return lower_imad64(b, src[0], src[1], src[2]);
    case nir_op_imul_2x32_64:
       return lower_mul_2x32_64(b, src[0], src[1], true);
    case nir_op_umul_2x32_64:
@@ -1056,11 +1028,6 @@ lower_int64_alu_instr(nir_builder *b, nir_alu_instr *alu)
       return lower_ishr64(b, src[0], src[1]);
    case nir_op_ushr:
       return lower_ushr64(b, src[0], src[1]);
-   case nir_op_extract_u8:
-   case nir_op_extract_i8:
-   case nir_op_extract_u16:
-   case nir_op_extract_i16:
-      return lower_extract(b, alu->op, src[0], src[1]);
    case nir_op_ufind_msb:
       return lower_ufind_msb64(b, src[0]);
    case nir_op_find_lsb:
